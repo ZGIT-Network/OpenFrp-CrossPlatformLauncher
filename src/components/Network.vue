@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
+import { isAndroid } from '@/utils/platform';
 import { ReloadOutline, CheckmarkCircle, CloseCircle, AlertCircle } from '@vicons/ionicons5';
 import { useSessionStore } from '@/stores/session';
 import { errorMessage } from '@/utils/apiClient';
@@ -35,6 +36,11 @@ const systemInfo = ref('—');
 const buildInfo = ref('—');
 const detailedSystemInfo = ref('—');
 const proxyBypass = ref<boolean>();
+const proxyState = computed(() => {
+  if (proxyBypass.value == null) return '未知';
+  if (isAndroid) return proxyBypass.value ? '已绕过环境代理' : '允许使用环境代理';
+  return proxyBypass.value ? '已绕过系统代理' : '正在使用系统代理';
+});
 const useDoH = ref<string | null>();
 const dohAddr = ref<string | null>();
 const forceTls = ref<string | null>();
@@ -266,7 +272,7 @@ onMounted(() => {
               <n-text v-else depth="3">获取失败</n-text>
             </td>
           </tr>
-          <tr><th scope="row">代理状态</th><td>{{ proxyBypass == null ? '未知' : proxyBypass ? '已绕过系统代理' : '正在使用系统代理' }}</td></tr>
+          <tr><th scope="row">代理状态</th><td>{{ proxyState }}</td></tr>
           <tr><th scope="row">网络配置</th>
             <td>
               DoH {{ useDoH === undefined ? '未知' : useDoH === 'true' ? '已启用（' + (dohAddr || '223.5.5.5') + '）' : '未启用' }}
@@ -312,4 +318,7 @@ onMounted(() => {
 .service-name :deep(.n-icon) { flex-shrink: 0; }
 .diagnostics-table th { width: 112px; }
 .diagnostics-table td { overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .diagnostics-table th { width: 72px; }
+}
 </style>

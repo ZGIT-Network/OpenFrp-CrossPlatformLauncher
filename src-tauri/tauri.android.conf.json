@@ -1,0 +1,10 @@
+{
+  "app": {
+    "windows": [
+      { "label": "main", "title": "OpenFrp Cross Platform Launcher" }
+    ]
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
+}

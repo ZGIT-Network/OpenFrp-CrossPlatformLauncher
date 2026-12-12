@@ -16,6 +16,7 @@ import Menu from '@/components/ManageProxies/Menu.vue';
 import { useSessionStore } from '@/stores/session';
 import { errorMessage } from '@/utils/apiClient';
 import { hostAndPort, proxyRemoteAddress } from '@/utils/proxies';
+import { isAndroid } from '@/utils/platform';
 import { notifySystem, useTunnelStartedNotice } from '@/services/tunnelNotifications';
 import {
   pendingTunnels, rememberTunnel, runningTunnels, startManagedTunnel, stopManagedTunnel,
@@ -252,6 +253,10 @@ function selectAction(key: string, row: Row) {
       </n-empty>
     </n-card>
     <template v-else>
+      <n-alert v-if="isAndroid" type="info">
+        锁屏或切到后台时，请允许 OpenFrp 在后台运行，并将电池使用设为「不受限制」。
+        <n-button text type="primary" @click="router.push({ path: '/settings', query: { section: 'background' } })">后台运行设置</n-button>
+      </n-alert>
       <n-card>
         <n-space justify="space-between" align="center">
           <n-space align="center" :size="8">

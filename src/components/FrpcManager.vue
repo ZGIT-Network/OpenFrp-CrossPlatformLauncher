@@ -3,8 +3,11 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useDialog, useMessage } from 'naive-ui';
 import type { LogInst } from 'naive-ui';
 import { invoke } from '@tauri-apps/api/core';
+import { save } from '@tauri-apps/plugin-dialog';
+import { writeFile } from '@tauri-apps/plugin-fs';
 import { useRoute } from 'vue-router';
 import { globalLogService } from '@/services/logService';
+import { isAndroid } from '@/utils/platform';
 
 const route = useRoute();
 const message = useMessage();
@@ -12,6 +15,7 @@ const dialog = useDialog();
 const log = ref<LogInst | null>(null);
 const autoScroll = ref(true);
 const selected = ref('all');
+const saving = ref(false);
 const rows = ref(15);
 const logEntries = globalLogService.entries;
 const logOptions = computed(() => {
@@ -45,7 +49,8 @@ onMounted(() => {
 });
 onUnmounted(() => window.removeEventListener('resize', updateRows));
 
-function saveLogs() {
+async function saveLogs() {
+  if (saving.value) return;
   const stamp = new Date().toISOString();
   const text = [
     'OpenFrp 跨平台启动器 日志文件',
@@ -55,18 +60,30 @@ function saveLogs() {
     `日志范围：${selected.value === 'all' ? '全部日志' : `隧道 #${selected.value}`}`,
     `日志条目数：${entries.value.length}`, '', output.value,
   ].join('\n');
+  const filename = `openfrp-cpl-logs-${stamp.slice(0, 19).replace(/:/g, '-')}.txt`;
   try {
+    if (isAndroid) {
+      saving.value = true;
+      const path = await save({ defaultPath: filename, filters: [{ name: '文本文件', extensions: ['txt'] }] });
+      if (!path) return;
+      await writeFile(path, new TextEncoder().encode(text));
+      message.success('已保存日志');
+      return;
+    }
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `openfrp-cpl-logs-${stamp.slice(0, 19).replace(/:/g, '-')}.txt`;
+    link.download = filename;
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     message.success('已发起日志文件下载');
-  } catch {
+  } catch (error) {
+    console.error('保存日志失败:', error);
     message.error('保存日志失败');
+  } finally {
+    saving.value = false;
   }
 }
 function clearLogs() {
@@ -89,7 +106,7 @@ function clearLogs() {
               <template #checked>自动滚动开启</template>
               <template #unchecked>自动滚动关闭</template>
             </n-switch>
-            <n-button text type="primary" :disabled="!entries.length" @click="saveLogs">保存日志</n-button>
+            <n-button text type="primary" :disabled="!entries.length || saving" @click="saveLogs">保存日志</n-button>
             <n-button text type="primary" :disabled="!logEntries.length" @click="clearLogs">清除日志</n-button>
           </n-space>
         </n-space>

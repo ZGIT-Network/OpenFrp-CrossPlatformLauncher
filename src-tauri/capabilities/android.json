@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "openfrp-launcher-android",
+  "description": "Capability for the Android launcher webview",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": [
+    "allow-android-launcher-commands",
+    "core:default",
+    "opener:default",
+    "notification:default",
+    "dialog:allow-save",
+    "fs:allow-mkdir",
+    "fs:allow-remove",
+    "fs:allow-write-file",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        { "path": "$APPDATA/backgrounds" },
+        { "path": "$APPDATA/backgrounds/*" }
+      ]
+    }
+  ]
+}

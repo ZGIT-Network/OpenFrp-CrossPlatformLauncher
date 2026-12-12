@@ -35,9 +35,16 @@ watch(colorScheme, (scheme) => {
 }, { immediate: true });
 const theme = computed(() => colorScheme.value === 'dark' ? darkTheme : lightTheme);
 
-const collapsed = ref(window.innerWidth <= 900);
-const updateSidebar = (event: MediaQueryListEvent) => { collapsed.value = event.matches; };
 const narrowWindow = window.matchMedia('(max-width: 900px)');
+const compactWindow = window.matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px)');
+const collapsed = ref(narrowWindow.matches);
+const compact = ref(compactWindow.matches);
+const navigationOpen = ref(false);
+const updateSidebar = (event: MediaQueryListEvent) => { collapsed.value = event.matches; };
+const updateNavigation = (event: MediaQueryListEvent) => {
+  compact.value = event.matches;
+  navigationOpen.value = false;
+};
 
 function settingNumber(key: string, fallback: number, minimum: number) {
   const value = Number(localStorage.getItem(key) ?? fallback);
@@ -100,10 +107,12 @@ onMounted(() => {
   void session.refreshProfile();
   const timer = setInterval(() => void session.refreshProfile(), 10 * 60 * 1000);
   narrowWindow.addEventListener('change', updateSidebar);
+  compactWindow.addEventListener('change', updateNavigation);
   window.addEventListener('pagehide', flushLogs);
   cleanups.push(() => {
     clearInterval(timer);
     narrowWindow.removeEventListener('change', updateSidebar);
+    compactWindow.removeEventListener('change', updateNavigation);
     window.removeEventListener('pagehide', flushLogs);
   });
   start(globalLogService.attach());
@@ -118,6 +127,8 @@ onMounted(() => {
 function flushLogs() {
   globalLogService.flush();
 }
+
+watch(() => route.fullPath, () => { navigationOpen.value = false; });
 
 onUnmounted(() => {
   disposed = true;
@@ -136,12 +147,18 @@ onUnmounted(() => {
       <n-dialog-provider>
         <n-loading-bar-provider>
           <n-notification-provider>
-            <div class="app-shell">
+            <div class="app-shell" :class="{ 'with-background': backgroundImage }">
               <n-layout-header bordered class="app-header">
-                <Header />
+                <Header :compact="compact" :navigation-open="navigationOpen" @open-navigation="navigationOpen = true" />
               </n-layout-header>
-              <n-layout has-sider position="absolute" class="app-main" style="top: 48px;" content-style="height: 100%; overflow: hidden;">
-                <Sidebar v-model:collapsed="collapsed" />
+              <n-drawer v-if="compact" v-model:show="navigationOpen" placement="left"
+                width="min(280px, calc(100vw - 48px))" class="app-navigation-drawer" aria-label="导航">
+                <n-drawer-content title="导航" closable :native-scrollbar="true" body-content-style="padding: 0 0 12px;">
+                  <Sidebar drawer :collapsed="false" @navigate="navigationOpen = false" />
+                </n-drawer-content>
+              </n-drawer>
+              <n-layout has-sider class="app-main" content-style="height: 100%; overflow: hidden;">
+                <Sidebar v-if="!compact" v-model:collapsed="collapsed" />
                 <main ref="pageScroll" class="app-page-scroll">
                   <div class="app-page">
                     <router-view v-slot="{ Component, route: currentRoute }">
@@ -179,6 +196,10 @@ html {
   --launcher-main: rgba(255, 255, 255, 0.2);
   --launcher-link: #3974a7;
   --launcher-selection: rgba(57, 116, 167, 0.12);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
 }
 html.actual-dark {
   color-scheme: dark;
@@ -205,13 +226,20 @@ html.actual-dark {
   height: 100vh;
   height: 100dvh;
   position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
 }
 .app-header.n-layout-header {
   height: 48px;
+  flex-shrink: 0;
   padding: 0;
   background-color: var(--launcher-surface);
 }
 .app-main.n-layout {
+  flex: 1;
+  min-height: 0;
   background-color: var(--launcher-main);
 }
 .app-page-scroll {
@@ -220,6 +248,7 @@ html.actual-dark {
   display: flex;
   flex-direction: column;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .app-page {
   flex: 1 0 auto;
@@ -244,8 +273,15 @@ html.actual-dark {
 }
 .n-card {
   background-color: var(--launcher-surface) !important;
+}
+.with-background .n-card {
   backdrop-filter: blur(8px);
 }
+.app-navigation-drawer .n-drawer-content {
+  box-sizing: border-box;
+  padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
+}
+.app-navigation-drawer .n-drawer-header__close { min-width: 40px; min-height: 40px; }
 a { text-decoration: none; color: var(--launcher-link); }
 a:hover { color: #529bdb; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -257,5 +293,22 @@ a:hover { color: #529bdb; }
 @media (max-width: 900px) {
   .app-page { padding: 16px; }
   .app-version { padding-inline: 16px; }
+}
+@media (max-width: 700px) {
+  .app-page { padding: 12px; }
+  .app-version { padding-inline: 12px; }
+  .n-card {
+    --n-padding-left: 14px !important;
+    --n-padding-right: 14px !important;
+  }
+  .n-dialog, .n-card.n-modal {
+    max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right));
+    overflow-wrap: anywhere;
+  }
+  .n-dialog .n-dialog__action { flex-wrap: wrap; row-gap: 8px; }
+  .n-notification-container .n-notification {
+    max-width: calc(100vw - 32px - var(--safe-left) - var(--safe-right));
+    overflow-wrap: anywhere;
+  }
 }
 </style>

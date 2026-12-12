@@ -83,8 +83,8 @@ onMounted(() => {
                                 如果您愿意赞助本项目，请扫描下方二维码，或者前往 <a href="https://afdian.com/a/zgitnetwork">爱发电</a>
                                 赞助。<br />您的每一笔赞助都将用于本项目的开发并标注在 <a href="https://www.zyghit.cn/sponsor">赞助者列表</a>。<br />
                                 <n-space align="start">
-                                    <n-image style="width: min(300px, 52vw)" :src="ymavx" />
-                                    <n-image style="width: min(200px, 52vw)" :src="ymaalyp" />
+                                    <n-image class="sponsor-qr" style="width: min(300px, 52vw)" :src="ymavx" />
+                                    <n-image class="sponsor-qr" style="width: min(200px, 52vw)" :src="ymaalyp" />
                                 </n-space>
                             </n-text>
                         </div>
@@ -135,3 +135,7 @@ onMounted(() => {
             </n-card>
     </n-space>
 </template>
+
+<style scoped>
+.sponsor-qr :deep(img) { display: block; width: 100%; height: auto; }
+</style>

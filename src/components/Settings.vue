@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { isPermissionGranted, requestPermission } from '@tauri-apps/plugin-notification';
 import { mkdir, remove, writeFile } from '@tauri-apps/plugin-fs';
 import { appDataDir, join } from '@tauri-apps/api/path';
 import { useRoute } from 'vue-router';
@@ -21,6 +22,7 @@ import { frpcDownloading } from '@/services/tunnelRuntime';
 import { useAppUpdates } from '@/services/appUpdates';
 import type { UpdateInfo } from '@/services/appUpdates';
 import { argoCancelWait, argoRequestLogin, argoWaitAuthorization } from '@/requests/argoAccess/request';
+import { isAndroid } from '@/utils/platform';
 
 const message = useMessage();
 const dialog = useDialog();
@@ -35,6 +37,7 @@ const avatarUrl = computed(() => {
 const activeNames = ref<string[]>(['2', '3', '4']);
 watch(() => route.query.section, (section) => {
   if (section === 'frpc') activeNames.value = ['1'];
+  if (section === 'background' && isAndroid) activeNames.value = ['3'];
 }, { immediate: true });
 
 const currentVersion = ref('获取中...');
@@ -102,6 +105,22 @@ async function killAllProcesses() {
   } catch (error) {
     message.error(`操作失败：${errorMessage(error)}`);
     return false;
+  }
+}
+async function openBatterySettings() {
+  try { await invoke('open_android_battery_settings'); }
+  catch (error) { message.error(errorMessage(error)); }
+}
+
+async function configureNotifications() {
+  try {
+    if (await isPermissionGranted() || await requestPermission() === 'granted') {
+      message.success('系统通知已授权');
+    } else {
+      await invoke('open_android_notification_settings');
+    }
+  } catch (error) {
+    message.error(errorMessage(error));
   }
 }
 async function checkUpdate() {
@@ -238,7 +257,7 @@ async function oauthLogin() {
         });
       }
     }
-    if (await WebviewWindow.getByLabel('oauth-login')) {
+    if (isAndroid || await WebviewWindow.getByLabel('oauth-login')) {
       await openInBrowser();
       return;
     }
@@ -298,8 +317,10 @@ async function remoteLogin() {
     const auth = await argoWaitAuthorization(request_uuid);
     if (attempt !== generation) return;
     await finishLogin(auth, attempt);
-    const window = getCurrentWindow();
-    void window.show().then(() => window.setFocus()).catch(console.error);
+    if (!isAndroid) {
+      const window = getCurrentWindow();
+      void window.show().then(() => window.setFocus()).catch(console.error);
+    }
   } catch (error) {
     loginError(error, attempt);
   }
@@ -335,6 +356,7 @@ const autoRestoreTunnels = ref(localStorage.getItem('autoRestoreTunnels') !== 'f
 const deepLinkEnabled = ref(false);
 const deepLinkLoading = ref(true);
 const canToggleDeepLink = !/mac/i.test(navigator.platform);
+const proxySettingLabel = isAndroid ? '绕过环境代理' : '绕过系统代理';
 async function toggleAutoStart(enabled: boolean) {
   if (autoStartLoading.value) return;
   autoStartLoading.value = true;
@@ -406,10 +428,12 @@ async function saveNetworkSetting(key: NetworkKey, value: boolean | string) {
 onMounted(() => {
   void invoke<string>('get_cpl_version')
     .then(value => { currentVersion.value = value; }).catch(() => { currentVersion.value = '获取失败'; });
-  void invoke<boolean>('check_auto_start')
-    .then(value => { autoStart.value = value; }).catch(console.error).finally(() => { autoStartLoading.value = false; });
-  void invoke<boolean>('get_quick_start_enabled')
-    .then(value => { deepLinkEnabled.value = value; }).catch(console.error).finally(() => { deepLinkLoading.value = false; });
+  if (!isAndroid) {
+    void invoke<boolean>('check_auto_start')
+      .then(value => { autoStart.value = value; }).catch(console.error).finally(() => { autoStartLoading.value = false; });
+    void invoke<boolean>('get_quick_start_enabled')
+      .then(value => { deepLinkEnabled.value = value; }).catch(console.error).finally(() => { deepLinkLoading.value = false; });
+  }
   const keys = Object.keys(networkSettings) as NetworkKey[];
   void Promise.all(keys.map(key => invoke<string | null>('get_env', { key })))
     .then(values => {
@@ -536,14 +560,22 @@ async function onFileChange(event: Event) {
     </n-card>
 
     <n-card v-else title="用户登录">
-      <n-tabs type="bar" animated>
+      <n-tabs type="bar" animated class="login-tabs">
         <n-tab-pane name="oauth" tab="通过 NatayarkID 登录">
+          <template #tab>
+            <span class="login-tab-full">通过 NatayarkID 登录</span>
+            <span class="login-tab-short">NatayarkID</span>
+          </template>
           <n-space align="center">
             <n-button type="primary" :loading="loginMode === 'oauth'" :disabled="!!loginMode" @click="oauthLogin">OAuth 登录</n-button>
             <n-button v-if="loginMode === 'oauth'" @click="cancelLogin">取消</n-button>
           </n-space>
         </n-tab-pane>
         <n-tab-pane name="remote" tab="远程安全登录 (Argo)">
+          <template #tab>
+            <span class="login-tab-full">远程安全登录 (Argo)</span>
+            <span class="login-tab-short">Argo</span>
+          </template>
           <n-space vertical>
             <n-text depth="3">将生成一次性密钥并请求授权，需在浏览器完成确认。</n-text>
             <n-space>
@@ -554,7 +586,12 @@ async function onFileChange(event: Event) {
           </n-space>
         </n-tab-pane>
         <n-tab-pane name="authorization" tab="通过 Authorization 登录（已弃用）">
+          <template #tab>
+            <span class="login-tab-full">通过 Authorization 登录（已弃用）</span>
+            <span class="login-tab-short">Authorization</span>
+          </template>
           <n-form @submit.prevent="authLogin">
+            <n-text depth="3" class="login-tab-short">Authorization 登录方式已弃用。</n-text>
             <n-form-item label="请输入在面板获取的 Authorization">
               <n-input v-model:value="Authorization" type="password" placeholder="Authorization" :disabled="!!loginMode" />
               <n-button quaternary circle aria-label="Authorization 登录帮助" @click="helpDrawer('authorization')">
@@ -574,7 +611,7 @@ async function onFileChange(event: Event) {
             <n-text>当前版本：Beta v{{ currentVersion }}</n-text>
             <n-space>
               <n-button @click="checkUpdate" :loading="checking || installing">检查更新</n-button>
-              <n-button @click="openAppDataDir">打开软件数据目录</n-button>
+              <n-button v-if="!isAndroid" @click="openAppDataDir">打开软件数据目录</n-button>
             </n-space>
           </n-space>
         </n-collapse-item>
@@ -587,21 +624,29 @@ async function onFileChange(event: Event) {
               <span>启用 Frpc Debug 模式</span>
             </n-space>
             <n-space>
-              <n-button @click="downloadFrpc" :loading="downloading" :disabled="frpcBusy">自动下载/更新 Frpc</n-button>
+              <n-button v-if="!isAndroid" @click="downloadFrpc" :loading="downloading" :disabled="frpcBusy">自动下载/更新 Frpc</n-button>
               <n-button @click="getFrpcVersion" :loading="frpcBusy" :disabled="downloading">获取本地 Frpc 版本</n-button>
-              <n-button @click="showManualMode" :disabled="frpcBusy || downloading">手动配置 Frpc 可执行文件</n-button>
+              <n-button v-if="!isAndroid" @click="showManualMode" :disabled="frpcBusy || downloading">手动配置 Frpc 可执行文件</n-button>
               <n-popconfirm @positive-click="killAllProcesses" :disabled="downloading">
                 <template #trigger><n-button type="warning" :disabled="downloading">终止所有 Frpc 进程</n-button></template>
                 确认终止启动器管理的 Frpc 进程？这将断开对应的隧道连接。
               </n-popconfirm>
             </n-space>
+            <n-text v-if="isAndroid" depth="3">Frpc 随安卓安装包更新。</n-text>
             <n-card title="运行日志"><n-log :rows="8" :log="logs" trim /></n-card>
           </n-space>
         </n-collapse-item>
 
         <n-collapse-item title="启动器设置" name="3">
           <n-space vertical>
-            <n-space align="center">
+            <template v-if="isAndroid">
+              <n-text depth="3">长时间保持隧道连接时，请在系统电池设置中允许 OpenFrp 后台运行。有自带省电管理的设备还需在对应的应用管理页面允许后台活动。</n-text>
+              <n-space>
+                <n-button @click="openBatterySettings">打开电池设置</n-button>
+                <n-button @click="configureNotifications">设置通知权限</n-button>
+              </n-space>
+            </template>
+            <n-space v-if="!isAndroid" align="center">
               <n-switch :value="autoStart" :loading="autoStartLoading" aria-label="开机自启动" @update:value="toggleAutoStart" />
               <span>开机自启动</span>
               <n-button size="small" type="info" @click="debugAutoStart">调试状态</n-button>
@@ -610,7 +655,7 @@ async function onFileChange(event: Event) {
               <n-switch :value="autoRestoreTunnels" aria-label="开机时恢复上次运行的隧道" @update:value="toggleAutoRestoreTunnels" />
               <span>开机时恢复上次运行的隧道</span>
             </n-space>
-            <n-space align="center">
+            <n-space v-if="!isAndroid" align="center">
               <n-switch :value="deepLinkEnabled" :disabled="!canToggleDeepLink" :loading="deepLinkLoading"
                 aria-label="启用快速启动功能" @update:value="toggleDeepLink" />
               <span>{{ canToggleDeepLink ? '启用“快速启动”功能' : '“快速启动”链接由 macOS 管理' }}</span>
@@ -667,9 +712,9 @@ async function onFileChange(event: Event) {
             </n-space>
             <n-space align="center">
               <n-switch :value="networkSettings.BYPASS_PROXY === 'true'" :disabled="!networkReady"
-                :loading="saving.has('BYPASS_PROXY')" aria-label="绕过系统代理"
+                :loading="saving.has('BYPASS_PROXY')" :aria-label="proxySettingLabel"
                 @update:value="saveNetworkSetting('BYPASS_PROXY', $event)" />
-              <span>绕过系统代理</span>
+              <span>{{ proxySettingLabel }}</span>
               <n-tooltip>
                 <template #trigger><n-icon><HelpCircleOutline /></n-icon></template>
                 用于直接访问 API 并绕过系统代理。
@@ -720,6 +765,13 @@ async function onFileChange(event: Event) {
 .background-slider { width: min(200px, 55vw); }
 .background-address { width: min(320px, 55vw); }
 .doh-select { width: min(260px, 55vw); }
+.login-tab-short { display: none; }
+@media (max-width: 700px) {
+  .login-tabs { --n-tab-gap: 12px !important; }
+  .login-tabs :deep(.n-tabs-tab) { min-height: 44px; }
+  .login-tab-full { display: none; }
+  .login-tab-short { display: inline; }
+}
 </style>
 <style>
 .update-release-notes {

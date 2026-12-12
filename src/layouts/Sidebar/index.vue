@@ -2,7 +2,7 @@
 import { computed, h } from 'vue';
 import type { Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NIcon, useMessage } from 'naive-ui';
+import { NIcon, NLayoutSider, useMessage } from 'naive-ui';
 import {
   SettingsOutline, TerminalOutline, HomeOutline, BuildOutline,
   LogoWebComponent, EnterOutline, AddOutline, InformationOutline,
@@ -15,8 +15,8 @@ const route = useRoute();
 const router = useRouter();
 const session = useSessionStore();
 const message = useMessage();
-defineProps<{ collapsed: boolean }>();
-const emit = defineEmits<{ 'update:collapsed': [value: boolean] }>();
+defineProps<{ collapsed: boolean; drawer?: boolean }>();
+const emit = defineEmits<{ 'update:collapsed': [value: boolean]; navigate: [] }>();
 
 const renderIcon = (icon: Component) => () =>
   h(NIcon, { size: 20, class: 'sidebar-menu-icon' }, { default: () => h(icon) });
@@ -35,6 +35,7 @@ const menuOptions = computed(() => [
 async function handleMenuSelect(key: string) {
   if (key !== 'webpanel') {
     await router.push({ name: key });
+    emit('navigate');
     return;
   }
   const auth = authorization.value;
@@ -42,6 +43,7 @@ async function handleMenuSelect(key: string) {
   if (auth) url.searchParams.set('auth', auth);
   try {
     await openUrl(url.href);
+    emit('navigate');
   } catch {
     message.error('打开网页面板失败');
   }
@@ -49,18 +51,19 @@ async function handleMenuSelect(key: string) {
 </script>
 
 <template>
-  <n-layout-sider
-    bordered collapse-mode="width" :collapsed-width="64" :width="240"
-    :collapsed="collapsed" show-trigger
+  <component :is="drawer ? 'nav' : NLayoutSider"
+    v-bind="drawer ? { 'aria-label': '主导航' } : {
+      bordered: true, collapseMode: 'width', collapsedWidth: 64, width: 240, collapsed, showTrigger: true,
+    }"
     @collapse="emit('update:collapsed', true)"
     @expand="emit('update:collapsed', false)"
   >
     <n-menu
       :collapsed="collapsed" :collapsed-width="64" :collapsed-icon-size="22"
-      :options="menuOptions" :value="typeof route.name === 'string' ? route.name : null"
+      :class="{ 'drawer-menu': drawer }" :options="menuOptions" :value="typeof route.name === 'string' ? route.name : null"
       @update:value="handleMenuSelect"
     />
-  </n-layout-sider>
+  </component>
 </template>
 
 <style scoped>
@@ -77,4 +80,5 @@ async function handleMenuSelect(key: string) {
   background-color: var(--launcher-surface);
   backdrop-filter: blur(10px);
 }
+.drawer-menu :deep(.n-menu-item) { height: 44px; }
 </style>

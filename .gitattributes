@@ -1,0 +1,6 @@
+# Keep Android Gradle wrapper scripts runnable on Linux CI runners.
+src-tauri/gen/android/gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.png binary
+*.ico binary

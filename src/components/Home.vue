@@ -160,6 +160,7 @@ function copyToken() {
 .markdown :deep(p:first-child) { margin-top: 0; }
 .markdown :deep(p:last-child) { margin-bottom: 0; }
 .markdown :deep(img) { max-width: 100%; height: auto; }
+.markdown :deep(table) { display: block; max-width: 100%; overflow-x: auto; }
 .markdown :deep(pre) {
   margin: 10px 0;
   padding: 12px 16px;

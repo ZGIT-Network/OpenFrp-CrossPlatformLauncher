@@ -3,6 +3,7 @@ import { useMessage } from 'naive-ui';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { errorMessage } from '@/utils/apiClient';
+import { isAndroid } from '@/utils/platform';
 
 export interface UpdateInfo {
   title: string;
@@ -24,7 +25,7 @@ export function useAppUpdates() {
         progress.content = `正在下载更新... ${Math.round(payload)}%`;
       });
       await invoke('download_and_install_update', { version });
-      message.success('更新已安装，重启应用后生效');
+      message.success(isAndroid ? '请在安卓系统安装器中确认更新' : '更新已安装，重启应用后生效');
     } catch (error) {
       message.error(`更新失败：${errorMessage(error)}`);
     } finally {

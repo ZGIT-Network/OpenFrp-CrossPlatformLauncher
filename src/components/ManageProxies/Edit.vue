@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
+import { isAndroid } from '@/utils/platform';
 import { useMessage } from 'naive-ui';
 import type { FormInst, FormRules } from 'naive-ui';
 import { CheckmarkOutline, HelpOutline, ShuffleOutline } from '@vicons/ionicons5';
@@ -232,7 +233,7 @@ function selectPort() {
           </n-form-item>
           <n-form-item path="local_port" label="本地端口">
             <n-input-number v-model:value="data.local_port" :min="1" :max="65535" :precision="0" :show-button="false" placeholder="本地端口">
-              <template #suffix><n-button size="tiny" @click="openPortDialog">选择本地端口</n-button></template>
+              <template v-if="!isAndroid" #suffix><n-button size="tiny" @click="openPortDialog">选择本地端口</n-button></template>
             </n-input-number>
           </n-form-item>
         </div>

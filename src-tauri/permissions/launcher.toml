@@ -43,3 +43,38 @@ commands.allow = [
   "argo_wait_authorization",
   "argo_cancel_wait",
 ]
+
+[[permission]]
+identifier = "allow-android-launcher-commands"
+description = "Allow the Android webview to access account, settings and network commands."
+commands.allow = [
+  "start_frpc_instance",
+  "stop_frpc_instance",
+  "check_frpc_status",
+  "list_frpc_instances",
+  "check_frpc",
+  "get_frpc_cli_version",
+  "kill_all_processes",
+  "open_android_battery_settings",
+  "open_android_notification_settings",
+  "check_update",
+  "download_and_install_update",
+  "begin_local_oauth_login",
+  "start_local_oauth_server",
+  "cancel_local_oauth_server",
+  "oauth_callback",
+  "get_cpl_version",
+  "set_env",
+  "get_env",
+  "check_proxy_bypass",
+  "probe_url",
+  "get_announcement",
+  "proxy_api",
+  "get_system_info",
+  "get_detailed_system_info",
+  "get_build_info",
+  "tcp_ping",
+  "argo_request_login",
+  "argo_wait_authorization",
+  "argo_cancel_wait",
+]

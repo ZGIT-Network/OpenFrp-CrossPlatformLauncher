@@ -7,7 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { RouterLink, useRouter } from 'vue-router';
-import { Remove, Expand, Contract, Close, Refresh, Moon, Sunny } from '@vicons/ionicons5';
+import { Remove, Expand, Contract, Close, Refresh, Moon, Sunny, MenuOutline } from '@vicons/ionicons5';
 import copy from 'copy-to-clipboard';
 import frpApiGetUserProxies from '@/requests/frpApi/frpApiGetUserProxies';
 import { useSessionStore } from '@/stores/session';
@@ -18,6 +18,10 @@ import { globalLogService } from '@/services/logService';
 import { notifySystem, useTunnelStartedNotice } from '@/services/tunnelNotifications';
 import { getSavedTunnelIds, pendingTunnels, startManagedTunnel } from '@/services/tunnelRuntime';
 import { proxyRemoteAddress } from '@/utils/proxies';
+import { isAndroid } from '@/utils/platform';
+
+defineProps<{ compact: boolean; navigationOpen: boolean }>();
+defineEmits<{ 'open-navigation': [] }>();
 
 const router = useRouter();
 const message = useMessage();
@@ -25,13 +29,14 @@ const notification = useNotification();
 const showTunnelStarted = useTunnelStartedNotice();
 const dialog = useDialog();
 const session = useSessionStore();
-const appWindow = getCurrentWindow();
+const appWindow = isAndroid ? undefined : getCurrentWindow();
 const { installing, installUpdate } = useAppUpdates();
 
 const isMaximized = ref(false);
-const minimizeWindow = () => appWindow.minimize().catch(console.error);
-const closeWindow = () => appWindow.close().catch(console.error);
+const minimizeWindow = () => appWindow?.minimize().catch(console.error);
+const closeWindow = () => appWindow?.close().catch(console.error);
 async function maximizeWindow() {
+  if (!appWindow) return;
   try {
     if (await appWindow.isMaximized()) await appWindow.unmaximize();
     else await appWindow.maximize();
@@ -168,7 +173,7 @@ async function register(listener: Promise<() => void>) {
   }
 }
 
-function handleClose() {
+function handleClose(window: NonNullable<typeof appWindow>) {
   if (closeDialog) return;
   closeDialog = dialog.warning({
     title: '二次确认',
@@ -176,7 +181,7 @@ function handleClose() {
     positiveText: '最小化到托盘',
     negativeText: '彻底退出',
     onAfterLeave: () => { closeDialog = undefined; },
-    onPositiveClick: () => appWindow.hide().catch(error => message.error(errorMessage(error))),
+    onPositiveClick: () => window.hide().catch(error => message.error(errorMessage(error))),
     onNegativeClick: async () => {
       try {
         globalLogService.flush();
@@ -190,17 +195,20 @@ function handleClose() {
 }
 
 onMounted(() => {
-  void appWindow.isMaximized().then(value => { isMaximized.value = value; }).catch(console.error);
+  void checkForUpdates();
+  const window = appWindow;
+  if (!window) return;
+  void window.isMaximized().then(value => { isMaximized.value = value; }).catch(console.error);
   // 缩放时减少 Windows 和 macOS 发往主线程的 IPC。
-  void register(appWindow.onResized(() => {
+  void register(window.onResized(() => {
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      void appWindow.isMaximized().then(value => { isMaximized.value = value; }).catch(console.error);
+      void window.isMaximized().then(value => { isMaximized.value = value; }).catch(console.error);
     }, 150);
   }));
-  void register(appWindow.onCloseRequested(event => {
+  void register(window.onCloseRequested(event => {
     event.preventDefault();
-    handleClose();
+    handleClose(window);
   }));
   void register(listen<string>('tray-copy-link', ({ payload }) => copyAddress(payload)));
   void register(listen<string>('tray-error', ({ payload }) => message.error(payload)));
@@ -223,7 +231,6 @@ onMounted(() => {
       }, () => '前往配置'),
     });
   }).catch(console.error);
-  void checkForUpdates();
 });
 
 onUnmounted(() => {
@@ -240,9 +247,14 @@ const isDark = computed(() => colorScheme.value === 'dark');
 </script>
 
 <template>
-  <div class="header" data-tauri-drag-region @dblclick="maximizeWindow">
-    <div class="header-left" data-tauri-drag-region>
-      <div class="header-logo" data-tauri-drag-region>
+  <div class="header" :class="{ 'header-compact': compact }"
+    :data-tauri-drag-region="isAndroid ? undefined : ''" @dblclick="maximizeWindow">
+    <div class="header-left" :data-tauri-drag-region="isAndroid ? undefined : ''">
+      <n-button v-if="compact" quaternary class="navigation-trigger" aria-label="打开导航"
+        aria-haspopup="dialog" :aria-expanded="navigationOpen" @click="$emit('open-navigation')" @dblclick.stop>
+        <template #icon><n-icon :component="MenuOutline" /></template>
+      </n-button>
+      <div class="header-logo" :data-tauri-drag-region="isAndroid ? undefined : ''">
         <div class="brand-wrap">
           <svg fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 361.29 51.55" aria-label="OpenFrp">
             <path
@@ -268,7 +280,7 @@ const isDark = computed(() => colorScheme.value === 'dark');
         </div>
       </div>
     </div>
-    <div class="header-right" data-tauri-drag-region>
+    <div class="header-right" :data-tauri-drag-region="isAndroid ? undefined : ''">
 
       <div class="window-controls" @dblclick.stop>
         <n-tooltip placement="bottom">
@@ -298,14 +310,14 @@ const isDark = computed(() => colorScheme.value === 'dark');
             </n-button>
           </template>
         </n-tooltip>
-        <n-button quaternary size="small" @click="minimizeWindow" aria-label="最小化">
+        <n-button v-if="!isAndroid" quaternary size="small" @click="minimizeWindow" aria-label="最小化">
           <template #icon>
             <n-icon>
               <Remove />
             </n-icon>
           </template>
         </n-button>
-        <n-button quaternary size="small" @click="maximizeWindow" :aria-label="isMaximized ? '还原窗口' : '最大化'">
+        <n-button v-if="!isAndroid" quaternary size="small" @click="maximizeWindow" :aria-label="isMaximized ? '还原窗口' : '最大化'">
           <template #icon>
             <n-icon v-if="isMaximized">
               <Contract />
@@ -315,7 +327,7 @@ const isDark = computed(() => colorScheme.value === 'dark');
             </n-icon>
           </template>
         </n-button>
-        <n-button quaternary size="small" @click="closeWindow" class="close-button" aria-label="关闭">
+        <n-button v-if="!isAndroid" quaternary size="small" @click="closeWindow" class="close-button" aria-label="关闭">
           <template #icon>
             <n-icon>
               <Close />
@@ -351,7 +363,9 @@ const isDark = computed(() => colorScheme.value === 'dark');
   display: flex;
   align-items: center;
   gap: 16px;
+  min-width: 0;
 }
+.header-logo { min-width: 0; }
 
 .brand-wrap {
   display: inline-flex;
@@ -380,12 +394,19 @@ const isDark = computed(() => colorScheme.value === 'dark');
   fill: currentColor;
 }
 
-@media (max-width: 540px) {
-  .header-logo .brand-text { display: none; }
+.header-compact .header-left { margin-left: 0; gap: 6px; }
+.header-compact .brand-wrap { display: flex; }
+.header-compact .header-logo svg { min-width: 0; max-width: 100%; }
+.navigation-trigger {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
 }
+.navigation-trigger :deep(.n-icon) { font-size: 22px; }
 
 .header-right {
-  float: right;
   padding-right: 10px;
 }
 
@@ -425,9 +446,17 @@ const isDark = computed(() => colorScheme.value === 'dark');
   -webkit-app-region: no-drag;
 }
 
-.header-logo {
-  -webkit-app-region: drag;
+.header-compact .window-controls {
+  margin-left: 4px;
+  gap: 0;
 }
-
-
+.header-compact .header-right { padding-right: 0; }
+@media (max-width: 600px) {
+  .header-logo .brand-text { display: none; }
+}
+@media (pointer: coarse) {
+  .window-controls .n-button:not(.close-button) { height: 44px; }
+  .header[data-tauri-drag-region] .window-controls .n-button { height: 32px; }
+  .header:not([data-tauri-drag-region]) .window-controls .n-button { width: 44px; }
+}
 </style>
