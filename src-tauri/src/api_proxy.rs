@@ -54,6 +54,7 @@ pub async fn proxy_api(
     method: String,
     headers: Option<Value>,
     body: Option<Value>,
+    session_id: Option<String>,
 ) -> Result<Value, String> {
     let path = url.trim_start_matches('/');
     if path.is_empty() || !path.bytes().all(|b| b.is_ascii_alphanumeric()) {
@@ -80,12 +81,35 @@ pub async fn proxy_api(
                 | "getTrafficHistory"
                 | "refreshProxyStatus"
         );
-    let client = api_client()?;
+    let session = match session_id {
+        Some(id) => match crate::web_session::WebSession::find(&id) {
+            Some(session) => Some(session),
+            None => {
+                return Ok(serde_json::json!({
+                    "data": {"flag": false, "msg": "Natayark ID 会话已过期，请重新登录"},
+                    "status": 401, "headers": {}
+                }))
+            }
+        },
+        None => None,
+    };
+    let (client, bases): (Client, &[&str]) = match &session {
+        Some(session) => (
+            crate::web_session::client(session.jar.clone())?,
+            std::slice::from_ref(&session.base),
+        ),
+        None => (api_client()?.clone(), &OPENFRP_API_BASES),
+    };
     let mut request_headers = HeaderMap::new();
     if let Some(Value::Object(headers)) = headers {
         for (key, value) in headers {
             if let Some(value) = value.as_str() {
                 let name = HeaderName::from_str(&key).map_err(|_| "无效的请求头名称")?;
+                if name == reqwest::header::COOKIE
+                    || (session.is_some() && name == reqwest::header::AUTHORIZATION)
+                {
+                    continue;
+                }
                 let mut value =
                     HeaderValue::from_str(value.trim()).map_err(|_| "无效的请求头值")?;
                 value.set_sensitive(name == reqwest::header::AUTHORIZATION);
@@ -95,7 +119,7 @@ pub async fn proxy_api(
     }
 
     let mut last_error = "请求 OpenFrp API 失败".to_string();
-    for base in OPENFRP_API_BASES {
+    for base in bases {
         let mut request = client
             .request(method.clone(), format!("{base}/frp/api/{path}"))
             .headers(request_headers.clone());
@@ -123,13 +147,25 @@ pub async fn proxy_api(
             }
             continue;
         }
+        let cookie_changed = response.headers().contains_key(reqwest::header::SET_COOKIE);
         let authorization = response
             .headers()
             .get(reqwest::header::AUTHORIZATION)
+            .filter(|_| session.is_none())
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
         match response.json::<Value>().await {
             Ok(data) if data.get("flag").and_then(Value::as_bool).is_some() => {
+                if let Some(session) = &session {
+                    if data["flag"] == true
+                        && (cookie_changed || path == "getUserInfo")
+                        && path != "logout"
+                    {
+                        session
+                            .persist()
+                            .map_err(|err| format!("保存 Natayark ID 会话失败：{err}"))?;
+                    }
+                }
                 return Ok(serde_json::json!({
                     "data": data,
                     "status": status.as_u16(),

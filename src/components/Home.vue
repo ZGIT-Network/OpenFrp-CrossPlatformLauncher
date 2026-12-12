@@ -11,7 +11,7 @@ import dayjs from 'dayjs';
 import { CalendarOutline, KeyOutline, PersonCircleOutline } from '@vicons/ionicons5';
 import { useSessionStore } from '@/stores/session';
 import { authorization, errorMessage } from '@/utils/apiClient';
-import { formatBandwidth, formatTraffic } from '@/utils/accountFormat';
+import AccountDetails from './AccountDetails.vue';
 import frpApiGetSignInfo from '@/requests/frpApi/frpApiGetSignInfo';
 
 interface Announcement {
@@ -75,8 +75,9 @@ async function openLink(url: string) {
 }
 function userSign() {
   const auth = authorization.value;
-  const url = new URL(auth ? 'https://console.openfrp.net/fastlogin' : 'https://console.openfrp.net/');
-  if (auth) url.searchParams.set('auth', auth);
+  if (!auth) return openLink('https://console.openfrp.net/dashboard?action=sign');
+  const url = new URL('https://console.openfrp.net/fastlogin');
+  url.searchParams.set('auth', auth);
   url.searchParams.set('type', 'sign');
   return openLink(url.href);
 }
@@ -118,16 +119,7 @@ function copyToken() {
           </n-space>
         </n-alert>
         <n-space v-else vertical>
-          <n-descriptions :column="2">
-            <n-descriptions-item label="主权限组">{{ session.userInfo.friendlyGroup }}</n-descriptions-item>
-            <n-descriptions-item label="隧道数">{{ session.userInfo.used }} / {{ session.userInfo.proxies }}</n-descriptions-item>
-            <n-descriptions-item label="注册邮箱">{{ session.userInfo.email }}</n-descriptions-item>
-            <n-descriptions-item label="带宽速率 (上 / 下)">
-              {{ formatBandwidth(session.userInfo.outLimit) }} / {{ formatBandwidth(session.userInfo.inLimit) }}
-            </n-descriptions-item>
-            <n-descriptions-item label="注册时间">{{ session.userInfo.regTime }}</n-descriptions-item>
-            <n-descriptions-item label="剩余流量">{{ formatTraffic(session.userInfo.traffic) }}</n-descriptions-item>
-          </n-descriptions>
+          <AccountDetails :user="session.userInfo" show-identity />
           <n-alert v-if="!session.userInfo.realname" type="warning">完成实名认证后可使用中国大陆节点。</n-alert>
           <n-text v-if="!signed" depth="3">签到可以获得免费流量，打开网页面板立即完成每日签到。</n-text>
           <n-space :size="24">

@@ -47,6 +47,7 @@ use tauri_plugin_deep_link::DeepLinkExt;
 #[cfg(desktop)]
 mod local_ports;
 mod oauth;
+mod web_session;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -67,6 +68,14 @@ struct ProcessInfo {
     name: String,
     remote: String,
     external: bool,
+    started_at: u64,
+}
+
+#[cfg(any(desktop, target_os = "android"))]
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 #[cfg(desktop)]
@@ -437,8 +446,8 @@ async fn download_frpc<R: Runtime>(app: tauri::AppHandle<R>) -> Result<String, S
         && config.frpc_version.as_deref() == Some(version)
         && fs::File::open(&target_path).is_ok_and(|mut file| valid_frpc_image(&mut file))
     {
-        log_message(&app, "已经是最新版本");
-        return Ok("已经是最新版本".into());
+        let installed = read_frpc_version(&target_path).await?;
+        return Ok(format!("已经是最新版本：{installed}"));
     }
 
     let mut last_error = "没有可用的下载镜像".to_string();
@@ -502,14 +511,28 @@ async fn download_frpc<R: Runtime>(app: tauri::AppHandle<R>) -> Result<String, S
             }
             file.persist(&target_path)
                 .map_err(|e| format!("替换 Frpc 失败: {}", e))?;
-            update_config(|config| {
-                config.frpc_filename = Some(filename);
-                config.frpc_version = Some(version.to_string());
-            })
-            .map_err(|e| format!("Frpc 已安装，保存版本信息失败: {}", e))?;
         }
-        log_message(&app, "Frpc 下载和安装完成");
-        return Ok("下载完成".into());
+        let size = fs::metadata(&target_path)
+            .map_err(|err| format!("Frpc 已解压，无法读取 {filename}：{err}"))?
+            .len();
+        log_message(
+            &app,
+            format!("已解压 {filename}（{size} 字节），正在获取本地 Frpc 版本..."),
+        );
+        let installed = read_frpc_version(&target_path).await.map_err(|err| {
+            format!(
+                "{}（安装目录：{}；若文件刚写入即消失，通常是安全软件误删，请将该目录加入信任区）",
+                err,
+                dir.display()
+            )
+        })?;
+        check_frpc_file(&target_path)?;
+        update_config(|config| {
+            config.frpc_filename = Some(filename);
+            config.frpc_version = Some(version.to_string());
+        })
+        .map_err(|e| format!("Frpc 已安装，保存版本信息失败: {}", e))?;
+        return Ok(format!("Frpc 安装完成，版本：{installed}"));
     }
     Err(last_error)
 }
@@ -568,9 +591,7 @@ async fn start_frpc_instance<R: Runtime>(
     let path = frpc_path(&config);
     #[cfg(target_os = "android")]
     let path = android::frpc_path(&app)?;
-    if !path.is_file() {
-        return Err("Frpc 程序不存在，请先配置或下载".into());
-    }
+    check_frpc_file(&path)?;
 
     let mut cmd = Command::new(path);
     #[cfg(target_os = "windows")]
@@ -649,6 +670,7 @@ async fn start_frpc_instance<R: Runtime>(
             name,
             remote,
             external: external.unwrap_or(false),
+            started_at: unix_now(),
         },
     );
     drop(map);
@@ -1122,21 +1144,60 @@ async fn get_frpc_cli_version<R: Runtime>(app: tauri::AppHandle<R>) -> Result<St
     };
     #[cfg(target_os = "android")]
     let path = android::frpc_path(&app)?;
-    if !path.is_file() {
-        return Err("未找到 Frpc 可执行文件".into());
+    read_frpc_version(&path).await
+}
+
+#[cfg(any(desktop, target_os = "android"))]
+fn missing_frpc(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    #[cfg(desktop)]
+    return format!("未找到 {name}，请检查软件数据目录。");
+    #[cfg(target_os = "android")]
+    return format!("安装包缺少 {name}，请检查应用版本和设备架构。");
+}
+
+#[cfg(any(desktop, target_os = "android"))]
+fn check_frpc_file(path: &Path) -> Result<(), String> {
+    match fs::metadata(path) {
+        Ok(info) if info.is_file() => Ok(()),
+        Ok(_) => Err("Frpc 路径未指向可执行文件".into()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Err(missing_frpc(path)),
+        Err(err) => Err(format!("无法读取 Frpc 文件信息：{err}")),
     }
+}
+
+#[cfg(any(desktop, target_os = "android"))]
+async fn read_frpc_version(path: &Path) -> Result<String, String> {
+    check_frpc_file(path)?;
     let mut command = tokio::process::Command::new(path);
     #[cfg(target_os = "windows")]
     command.creation_flags(CREATE_NO_WINDOW);
-    command.arg("-v").kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(5), command.output())
+    let child = command
+        .arg("-v")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|err| {
+            let status = match check_frpc_file(path) {
+                Ok(()) => "文件仍在原位".to_string(),
+                Err(reason) => reason,
+            };
+            format!("启动 Frpc 获取版本失败：{err}。复查结果：{status}")
+        })?;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait_with_output())
         .await
         .map_err(|_| "获取 Frpc 版本超时".to_string())?
-        .map_err(|e| format!("无法执行 Frpc: {}", e))?;
+        .map_err(|err| format!("读取 Frpc 版本输出失败：{err}"))?;
     if !output.status.success() {
         return Err(format!("获取 Frpc 版本失败 ({})", output.status));
     }
-    let version = String::from_utf8_lossy(&output.stdout);
+    let version = String::from_utf8_lossy(if output.stdout.is_empty() {
+        &output.stderr
+    } else {
+        &output.stdout
+    });
     version
         .lines()
         .find(|line| !line.trim().is_empty())
@@ -1160,9 +1221,13 @@ fn check_frpc_status(processes: State<'_, FrpcProcesses>, id: String) -> Result<
 
 #[cfg(any(desktop, target_os = "android"))]
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct RunningTunnel {
     id: String,
     external: bool,
+    name: String,
+    remote: String,
+    started_at: u64,
 }
 
 #[cfg(any(desktop, target_os = "android"))]
@@ -1175,6 +1240,9 @@ fn list_frpc_instances(processes: State<'_, FrpcProcesses>) -> Result<Vec<Runnin
             running.push(RunningTunnel {
                 id: id.clone(),
                 external: info.external,
+                name: info.name.clone(),
+                remote: info.remote.clone(),
+                started_at: info.started_at,
             });
         }
     }
@@ -1991,6 +2059,7 @@ pub fn run() {
             check_proxy_bypass,
             probe_url,
             oauth::oauth_callback,
+            web_session::forget_web_session,
             #[cfg(desktop)]
             update::check_update,
             get_build_info,
@@ -2051,6 +2120,14 @@ fn register_app_for_notifications(app: &tauri::App) -> Result<(), Box<dyn std::e
 #[cfg(all(desktop, test))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_missing_download_must_not_pass_the_version_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(default_frpc_filename());
+        let err = read_frpc_version(&path).await.unwrap_err();
+        assert!(err.contains(&default_frpc_filename()));
+    }
 
     fn zip_with_entry(name: &str, data: &[u8]) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));

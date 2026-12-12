@@ -170,7 +170,7 @@ onUnmounted(() => {
                     </router-view>
                   </div>
                   <n-text v-if="currentVersion" tag="footer" depth="3" class="app-version">
-                    OpenFrp Cross Platform Launcher · Beta v{{ currentVersion }} 预览体验计划
+                    OpenFrp<span class="version-brand"> Cross Platform Launcher</span> · Beta v{{ currentVersion }} 预览体验计划
                   </n-text>
                 </main>
               </n-layout>
@@ -270,6 +270,15 @@ html.actual-dark {
   text-align: right;
   font-size: 12px;
   padding: 0 24px 16px;
+}
+@media (max-width: 420px) {
+  .version-brand { display: none; }
+}
+@media (pointer: coarse) {
+  .app-page .n-button:not(.n-button--circle-type, .n-button--text-type, .n-button--tiny-type) {
+    min-height: 40px;
+  }
+  .app-page .n-collapse-item__header-main { min-height: 40px; }
 }
 .n-card {
   background-color: var(--launcher-surface) !important;

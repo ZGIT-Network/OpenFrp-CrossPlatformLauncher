@@ -1,7 +1,8 @@
 import { shallowRef } from 'vue';
 import { listen } from '@tauri-apps/api/event';
 
-interface LogEntry {
+export interface LogEntry {
+  level?: 'error' | 'warning' | 'success' | 'debug' | 'info';
   text: string;
   tunnel?: string;
 }
@@ -61,13 +62,16 @@ class LogService {
     }
   }
 
-  appendSystemLog(message: string) {
-    this.append({ text: `[${new Date().toLocaleTimeString()}] [系统] ${message}` });
+  appendSystemLog(message: string, level?: LogEntry['level']) {
+    this.append({ text: `[${new Date().toLocaleTimeString()}] [系统] ${message}`, level });
   }
 
   appendTunnelLog(tunnel: string, message: string) {
     const text = message.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').slice(0, 8192);
-    this.append({ text: `[${new Date().toLocaleTimeString()}] [隧道 ${tunnel}] ${text}`, tunnel });
+    const ansi = message.match(/\u001b\[(?:\d+;)*(3[123]|9[123])m/)?.[1];
+    const level = ansi?.endsWith('1') ? 'error' : ansi?.endsWith('3') ? 'warning'
+      : ansi?.endsWith('2') && !/\[(I|INFO|E|ERROR|W|WARN)\]/i.test(text) ? 'success' : undefined;
+    this.append({ text: `[${new Date().toLocaleTimeString()}] [隧道 ${tunnel}] ${text}`, tunnel, level });
   }
 
   async attach() {

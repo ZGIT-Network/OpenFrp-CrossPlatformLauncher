@@ -11,7 +11,8 @@ node_modules
 dist
 dist-ssr
 *.local
-..VSCodeCounter/*
+.VSCodeCounter/
+.VSCodeCounter/*
 
 # Editor directories and files
 .vscode

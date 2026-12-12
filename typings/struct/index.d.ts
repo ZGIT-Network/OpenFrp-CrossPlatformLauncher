@@ -16,6 +16,7 @@ declare namespace Struct {
   export interface UserInfo {
     email: string;
     friendlyGroup: string;
+    monthlyPremiumTrafficLimit?: number;
     group: string;
     id: number;
     inLimit: number;
@@ -51,7 +52,8 @@ declare namespace Struct {
     nodeHostname: string;
     extAddress: string[];
     custom: string;
-    domain: string;
+    domain?: string;
+    domain_list?: string[];
     friendlyNode: string;
     /// <summary>
     /// Host 重写
@@ -88,13 +90,13 @@ declare namespace Struct {
     custom: string;
     dataEncrypt: boolean;
     dataGzip: boolean;
-    domain_bind: string;
+    domain_bind: string[];
     // Disabled host_rewrite: string;
     local_addr: string;
     local_port: number | null;
     name: string;
     node_id: number;
-    remote_port: number;
+    remote_port?: number;
     // Disabled request_from: string;
     // Disabled request_pass: string;
     type: string;
@@ -120,6 +122,14 @@ declare namespace Struct {
   }
   export interface Node {
     allowEc: boolean;
+    style_name?: string | null;
+    style_comments?: string | null;
+    hostnameExt?: string;
+    allowCreateProxy?: boolean;
+    allowNormalTraffic?: boolean;
+    allowPremiumTraffic?: boolean;
+    normalTrafficMultiplier?: number;
+    premiumTrafficMultiplier?: number;
     allowPort: string | null;
     fullyLoaded: boolean;
     bandwidth: number;

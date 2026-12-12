@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useDialog, useMessage } from 'naive-ui';
-import type { LogInst } from 'naive-ui';
+import ColoredLog from './ColoredLog.vue';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
@@ -12,7 +12,6 @@ import { isAndroid } from '@/utils/platform';
 const route = useRoute();
 const message = useMessage();
 const dialog = useDialog();
-const log = ref<LogInst | null>(null);
 const autoScroll = ref(true);
 const selected = ref('all');
 const saving = ref(false);
@@ -29,19 +28,25 @@ const output = computed(() => entries.value.map(entry => entry.text).join('\n'))
 const version = ref('');
 const systemInfo = ref('');
 const buildInfo = ref('');
+const logPanel = ref<HTMLElement>();
 
 watch(() => route.query.tunnel, (tunnel) => {
   selected.value = typeof tunnel === 'string' && /^(?:\d+|link-[\w-]+)$/.test(tunnel) ? tunnel : 'all';
 }, { immediate: true });
-watch([output, autoScroll], () => {
-  if (autoScroll.value) log.value?.scrollTo({ position: 'bottom', silent: true });
-}, { flush: 'post' });
-
+// Size the log to the space actually left below it, so the page itself never
+// overflows and the log panel stays the only scroll container.
 function updateRows() {
-  rows.value = Math.max(8, Math.floor((window.innerHeight - 250) / 19));
+  const top = logPanel.value?.getBoundingClientRect().top;
+  if (top === undefined) {
+    rows.value = 15;
+    return;
+  }
+  // card padding-bottom + page padding-bottom + version footer
+  const reserved = 20 + 24 + 34 + 8;
+  rows.value = Math.max(8, Math.floor((window.innerHeight - top - reserved) / 19));
 }
 onMounted(() => {
-  updateRows();
+  void nextTick(updateRows);
   window.addEventListener('resize', updateRows);
   void Promise.allSettled(([
     ['get_cpl_version', version], ['get_system_info', systemInfo], ['get_build_info', buildInfo],
@@ -99,8 +104,8 @@ function clearLogs() {
     <n-h2 style="margin-bottom: 1px;">运行日志</n-h2>
     <n-card>
       <n-space vertical>
-        <n-space align="center" justify="space-between">
-          <n-select v-model:value="selected" :options="logOptions" aria-label="选择隧道日志" style="width: 180px;" />
+        <n-flex align="center" justify="space-between">
+          <n-select v-model:value="selected" :options="logOptions" aria-label="选择隧道日志" class="log-select" />
           <n-space align="center">
             <n-switch v-model:value="autoScroll" aria-label="自动滚动">
               <template #checked>自动滚动开启</template>
@@ -109,9 +114,9 @@ function clearLogs() {
             <n-button text type="primary" :disabled="!entries.length || saving" @click="saveLogs">保存日志</n-button>
             <n-button text type="primary" :disabled="!logEntries.length" @click="clearLogs">清除日志</n-button>
           </n-space>
-        </n-space>
-        <div class="log-panel">
-          <n-log v-if="entries.length" ref="log" :rows="rows" :log="output" />
+        </n-flex>
+        <div ref="logPanel" class="log-panel">
+          <ColoredLog v-if="entries.length" :rows="rows" :entries="entries" :auto-scroll="autoScroll" />
           <n-empty v-else description="暂无运行日志" />
         </div>
       </n-space>
@@ -121,5 +126,9 @@ function clearLogs() {
 
 <style scoped>
 .log-panel { min-height: 90px; }
+.log-select { width: 180px; }
+@media (max-width: 520px) {
+  .log-select { width: 100%; }
+}
 .log-panel :deep(.n-empty) { padding: 24px; }
 </style>

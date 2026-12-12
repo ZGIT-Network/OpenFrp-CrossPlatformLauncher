@@ -1,21 +1,47 @@
 .createchannel {
-  .node-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  container-type: inline-size;
+
+  .node-tools {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    align-items: center;
     gap: 8px;
+    padding: 6px 0;
+    background: var(--launcher-base);
+
+    .n-auto-complete { min-width: 0; flex: 1; }
+    .n-button { flex-shrink: 0; }
   }
 
-  .node-selector {
+  .area-heading {
+    display: grid;
+    line-height: 1.4;
+    gap: 2px;
+
+    > :first-child { font-size: 1.1rem; }
+  }
+
+  .n-collapse-item__header-extra { flex-shrink: 0; padding-left: 8px; }
+
+  .node-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, min(100%, 300px));
+    gap: 8px;
     min-width: 0;
-    cursor: pointer;
-    outline: 1px solid transparent;
+  }
 
-    &:hover, &:focus-visible {
-      outline-color: #72a0c9;
-    }
-
-    &.node-disabled {
-      cursor: not-allowed;
+  @container (max-width: 607px) {
+    .node-grid { grid-template-columns: minmax(0, 1fr); }
+    .node-tools {
+      .tool-label { display: none; }
+      .n-button { width: 40px; padding: 0; }
+      .n-button__icon { margin: 0; }
     }
   }
 }

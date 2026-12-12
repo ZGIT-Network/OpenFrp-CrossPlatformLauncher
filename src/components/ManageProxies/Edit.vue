@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { isAndroid } from '@/utils/platform';
 import { useMessage } from 'naive-ui';
-import type { FormInst, FormRules } from 'naive-ui';
+import type { FormInst, FormItemInst, FormRules } from 'naive-ui';
 import { CheckmarkOutline, HelpOutline, ShuffleOutline } from '@vicons/ionicons5';
 import { errorMessage } from '@/utils/apiClient';
-import { proxyDomains } from '@/utils/proxies';
+import NodeCard from '../CreateProxies/Card.vue';
+import { normalizeDomains, tunnelDomains } from '@/utils/proxies';
+import { parseAllowedPortRanges, randomAllowedPort } from '@/utils/portRanges';
 
 const props = defineProps<{
   isEditMode?: boolean;
@@ -25,7 +27,7 @@ const data = ref({
   local_addr: initial?.localIp || '127.0.0.1',
   local_port: initial?.localPort ?? null as number | null,
   remote_port: initial?.remotePort ?? null as number | null,
-  domains: proxyDomains(initial?.domain || '').join(','),
+  domains: initial ? tunnelDomains(initial) : [] as string[],
   type: initial?.proxyType || protocols.find(type => props.nodeConfig?.protocolSupport?.[type]) || 'tcp',
   dataGzip: initial?.useCompression || false,
   dataEncrypt: initial?.useEncryption || false,
@@ -46,24 +48,85 @@ const tlsOptionsWithSelected = computed(() =>
   tlsOptions.some(option => option.value === data.value.autoTls) ? tlsOptions
     : [...tlsOptions, { value: data.value.autoTls, label: data.value.autoTls }]
 );
-const range = computed<[number, number] | null>(() => {
-  const value = props.nodeConfig?.allowPort?.trim();
-  if (!value) return null;
-  const match = value.match(/^\(\s*(\d+)\s*,\s*(\d+)\s*\)$/);
-  if (!match) return null;
-  const min = Number(match[1]);
-  const max = Number(match[2]);
-  return min >= 1 && max <= 65535 && max >= min ? [min, max] : null;
+const ranges = computed(() => {
+  const spec = props.nodeConfig?.allowPort;
+  if (!spec) return null;
+  try { return parseAllowedPortRanges(spec); }
+  catch { return null; } // 自定义区间交给服务端校验
 });
-const domains = computed(() => data.value.domains.split(/[,，]/).map(value => value.trim()).filter(Boolean));
+const portHint = computed(() => ranges.value?.map(({ start, end }) =>
+  start === end ? String(start) : start + '–' + end).join('、'));
+
+const domainInput = ref('');
+const domainField = ref<FormItemInst>();
+const scrollArea = ref<HTMLElement>();
+function updateDomains(values: string[]) {
+  data.value.domains = normalizeDomains(values);
+  domainInput.value = '';
+  if (data.value.domains.length) domainField.value?.restoreValidation();
+}
+function confirmDomainInput() {
+  if (domainInput.value) updateDomains([...data.value.domains, domainInput.value]);
+}
+function pasteDomains(event: ClipboardEvent) {
+  const input = event.target;
+  const text = event.clipboardData?.getData('text/plain');
+  if (!text || !/[,，\r\n]/.test(text) || !(input instanceof HTMLInputElement)) return;
+  event.preventDefault();
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? start;
+  updateDomains([...data.value.domains, input.value.slice(0, start) + text + input.value.slice(end)]);
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function parsePairs(text: string) {
+  const pairs = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const separator = line.indexOf('=');
+    const key = line.slice(0, separator).trim();
+    const value = line.slice(separator + 1).trim();
+    if (separator < 1 || !key || !value || /^[#;]/.test(key)) return null;
+    pairs.push({ key, value });
+  }
+  return pairs;
+}
+const originalPairs = parsePairs(data.value.custom);
+const pairs = ref(originalPairs ?? []);
+const rawMode = ref(!originalPairs);
+function syncCustom() {
+  if (rawMode.value) return true;
+  const rows = pairs.value.filter(row => row.key.trim() || row.value.trim());
+  if (rows.some(row => !row.key.trim() || row.key.includes('=') || !row.value.trim())) {
+    message.warning('请填写完整的键名称和键值，或删除这一项。');
+    return false;
+  }
+  if (JSON.stringify(rows) !== JSON.stringify(parsePairs(data.value.custom))) {
+    data.value.custom = rows.map(row => row.key.trim() + ' = ' + row.value.trim()).join('\n');
+  }
+  return true;
+}
+function toggleCustom() {
+  if (rawMode.value) {
+    const parsed = parsePairs(data.value.custom);
+    if (!parsed) {
+      message.warning('有些配置无法转成键值对，请继续使用文本编辑。');
+      return;
+    }
+    pairs.value = parsed;
+  } else if (!syncCustom()) return;
+  rawMode.value = !rawMode.value;
+}
+
 const isPort = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535;
 
 const rules: FormRules = {
   name: {
-    required: true, trigger: 'blur',
+    required: !!initial, trigger: 'blur',
     validator: (_, value: string) => {
-      if (initial && value === initial.proxyName) return true;
-      return /^[\w.-]{3,22}$/.test(value.trim()) || new Error('请输入 3–22 位字母、数字、下划线、点或连字符');
+      if ((!initial && !value.trim()) || value === initial?.proxyName) return true;
+      return /^[\w.-]{3,23}$/.test(value.trim()) || new Error('请输入 3–23 位字母、数字、下划线、点或连字符');
     },
   },
   local_addr: {
@@ -75,14 +138,15 @@ const rules: FormRules = {
   },
   local_port: { required: true, trigger: 'blur', validator: (_, value) =>
     isPort(value) || new Error('请输入 1–65535 之间的本地端口') },
-  remote_port: { required: true, trigger: 'blur', validator: (_, value: number) => {
+  remote_port: { trigger: 'blur', validator: (_, value: number | null) => {
+    if (initial || value == null) return true;
     if (!isPort(value)) return new Error('请输入 1–65535 之间的远程端口');
-    const limit = range.value;
-    return !limit || (value >= limit[0] && value <= limit[1]) || new Error(`远程端口需在 ${limit[0]}–${limit[1]} 之间`);
+    return !ranges.value || ranges.value.some(({ start, end }) => start <= value && value <= end)
+      || new Error('该节点允许的端口范围为 ' + (portHint.value || props.nodeConfig?.allowPort));
   } },
-  domains: { required: true, trigger: 'blur', validator: () =>
-    (domains.value.length > 0 && domains.value.every(domain => !/[\s/:?#]/.test(domain)))
-      || new Error('请输入域名，多个域名请用逗号分隔') },
+  domains: { required: true, type: 'array', trigger: 'change', validator: () =>
+    (data.value.domains.length > 0 && data.value.domains.every(domain => !/[\s/:?#]/.test(domain)))
+      || new Error('请填写绑定域名，无需带协议和端口。') },
 };
 
 if (!initial) {
@@ -101,19 +165,12 @@ function randomName() {
   data.value.name = `CPL_${suffix}`;
 }
 function randomPort() {
-  const [min, max] = range.value ?? [20000, 65535];
-  const excluded = new Set([25565, 19132, 8233, 80, 443]);
-  const options = max - min + 1 - [...excluded].filter(port => port >= min && port <= max).length;
-  if (options < 1) {
-    message.warning('当前节点没有可随机选择的远程端口');
-    return;
-  }
-  let remaining = Math.floor(Math.random() * options);
-  for (let port = min; port <= max; port++) {
-    if (!excluded.has(port) && remaining-- === 0) {
-      data.value.remote_port = port;
-      return;
-    }
+  try {
+    data.value.remote_port = randomAllowedPort(props.nodeConfig?.allowPort ?? '', [25565, 19132, 8233, 80, 443]);
+    return true;
+  } catch (error) {
+    message.warning(errorMessage(error, '请手动填写远程端口'));
+    return false;
   }
 }
 
@@ -126,13 +183,22 @@ watch(() => props.watchDog, async (submit) => {
   }
   const currentForm = form.value;
   if (!currentForm) { props.fallback(false); return; }
-  try {
-    await currentForm.validate();
-  } catch {
+  if (!initial && !data.value.name.trim()) randomName();
+  if (web.value) confirmDomainInput();
+  if ((!web.value && !initial && data.value.remote_port == null && !randomPort()) || !syncCustom()) {
     props.fallback(false);
     return;
   }
-  const { domains: _, ...values } = data.value;
+  try {
+    await nextTick();
+    await currentForm.validate();
+  } catch {
+    await nextTick();
+    scrollArea.value?.querySelector('.n-form-item-feedback--error')?.closest('.n-form-item')?.scrollIntoView({ block: 'nearest' });
+    props.fallback(false);
+    return;
+  }
+  const { domains, remote_port, ...values } = data.value;
   const local = values.local_addr.trim();
   props.fallback(true, {
     ...values,
@@ -140,8 +206,10 @@ watch(() => props.watchDog, async (submit) => {
     node_id: initial?.nid ?? props.nodeConfig?.id ?? -1,
     name: values.name.trim(),
     local_addr: local.toLowerCase() === 'localhost' ? '127.0.0.1' : local.replace(/^\[(.*)\]$/, '$1'),
-    remote_port: web.value && !initial ? -1 : (values.remote_port ?? -1),
-    domain_bind: web.value ? JSON.stringify([...new Set(domains.value)]) : (initial?.domain || ''),
+    ...(!web.value || initial ? { remote_port: remote_port ?? undefined } : {}),
+    domain_bind: web.value ? domains : [],
+    autoTls: ['tcp', 'https'].includes(values.type) || initial ? values.autoTls : 'false',
+    forceHttps: (values.type === 'https' || !!initial) && values.forceHttps,
   });
 });
 
@@ -204,18 +272,20 @@ function selectPort() {
 
 <template>
   <div class="proxy-editor">
-    <n-scrollbar class="proxy-editor-scroll">
+    <div ref="scrollArea" class="proxy-editor-scroll">
       <n-form ref="form" :model="data" :rules="rules" :disabled="watchDog">
         <n-alert v-if="data.local_port === 25565 || data.local_port === 19132" :show-icon="false"
           title="对广大 Minecraft 玩家的温馨提示" type="warning" style="margin-bottom: 12px;">
           公开服务器时，请启用正版验证、登录插件或白名单，保护服务器与玩家账户。
         </n-alert>
-        <n-form-item v-if="nodeConfig" label="已选择节点">
-          <n-input :value="'#' + nodeConfig.id + ' ' + nodeConfig.name" readonly />
-        </n-form-item>
+        <NodeCard v-if="nodeConfig" :node="nodeConfig" compact style="margin-bottom: 14px;" />
+        <div v-else-if="initial" class="selected-node">
+          <n-text depth="3">节点</n-text>
+          <n-text strong>#{{ initial.nid }} {{ initial.friendlyNode }}</n-text>
+        </div>
         <div class="proxy-fields">
           <n-form-item path="name" label="隧道名称">
-            <n-input v-model:value="data.name" show-count :maxlength="22" placeholder="隧道名称">
+            <n-input v-model:value="data.name" show-count :maxlength="23" :placeholder="isEditMode ? '隧道名称' : '留空随机生成'">
               <template #suffix>
                 <n-button text aria-label="随机隧道名" @click="randomName"><n-icon :component="ShuffleOutline" /></n-button>
               </template>
@@ -237,20 +307,24 @@ function selectPort() {
             </n-input-number>
           </n-form-item>
         </div>
-        <n-form-item v-if="web" key="domains" path="domains" label="绑定域名">
-          <n-input v-model:value="data.domains" placeholder="example.com,example.cn" />
+        <n-form-item v-if="web" ref="domainField" class="domain-field" key="domains" path="domains" label="绑定域名">
+          <n-select :value="data.domains" multiple clearable filterable tag :show="false" :show-arrow="false"
+            :input-props="{ onPaste: pasteDomains }" placeholder="输入域名后按回车，可粘贴多个"
+            @search="domainInput = $event" @update:value="updateDomains" @blur="confirmDomainInput" />
         </n-form-item>
-        <n-form-item v-else-if="!isEditMode" key="remote" path="remote_port" label="远程端口">
-          <n-input-number v-model:value="data.remote_port" :min="range?.[0] || 1" :max="range?.[1] || 65535" :precision="0"
-            :show-button="false" :placeholder="range ? range.join('–') : '远程端口'">
-            <template #suffix>
+        <n-form-item v-else key="remote" path="remote_port" label="远程端口">
+          <n-input-number v-model:value="data.remote_port" :disabled="isEditMode || watchDog" :min="1" :max="65535"
+            :precision="0" :show-button="false" placeholder="留空随机分配">
+            <template v-if="!isEditMode" #suffix>
               <n-button text aria-label="随机远程端口" @click="randomPort"><n-icon :component="ShuffleOutline" /></n-button>
             </template>
           </n-input-number>
+          <template v-if="portHint" #label>远程端口　<n-text depth="3">{{ portHint }}</n-text></template>
         </n-form-item>
         <n-collapse>
-          <n-collapse-item title="高级配置">
-            <div class="proxy-fields">
+          <n-collapse-item title="高级设置">
+            <n-text depth="3">如果您不知道这些功能是干什么的，请不要更改以下配置。</n-text>
+            <div class="proxy-fields advanced-fields">
               <n-form-item label="数据加密"><n-switch v-model:value="data.dataEncrypt" aria-label="数据加密" /></n-form-item>
               <n-form-item label="数据压缩"><n-switch v-model:value="data.dataGzip" aria-label="数据压缩" /></n-form-item>
               <n-form-item v-if="data.type === 'tcp' || data.type === 'https'" label="自动 TLS">
@@ -260,14 +334,18 @@ function selectPort() {
               <n-form-item label="Proxy Protocol V2"><n-switch v-model:value="data.proxyProtocolVersion" aria-label="Proxy Protocol V2" /></n-form-item>
             </div>
             <n-text v-if="data.type === 'udp'" depth="3">UDP 隧道的 Proxy Protocol V2 仅 OpenFrp 节点支持。</n-text>
-            <n-form-item label="自定义配置">
-              <n-input v-model:value="data.custom" :autosize="{ minRows: 5, maxRows: 12 }"
-                type="textarea" placeholder="一行一项。无效的配置可能导致隧道无法启动。" />
-            </n-form-item>
+            <div class="custom-title">
+              <n-text strong>自定义配置</n-text>
+              <n-button text type="primary" @click="toggleCustom">{{ rawMode ? '键值对编辑' : '文本编辑' }}</n-button>
+            </div>
+            <n-input v-if="rawMode" v-model:value="data.custom" :autosize="{ minRows: 4, maxRows: 12 }"
+              type="textarea" placeholder="一行一项。错误的配置可能会导致隧道无法启动。" />
+            <n-dynamic-input v-else v-model:value="pairs" preset="pair" key-placeholder="键名称" value-placeholder="键值"
+              :on-create="() => ({ key: '', value: '' })" />
           </n-collapse-item>
         </n-collapse>
       </n-form>
-    </n-scrollbar>
+    </div>
     <n-modal v-model:show="portDialog" title="选择本地端口" preset="dialog" class="port-dialog"
       style="width: min(720px, calc(100vw - 32px));">
       <n-space vertical>
@@ -315,8 +393,28 @@ function selectPort() {
 </template>
 
 <style scoped>
-.proxy-editor-scroll { max-height: min(64vh, 600px); }
+.proxy-editor-scroll {
+  max-height: calc(100vh - 170px);
+  max-height: min(680px, calc(100dvh - 170px - var(--safe-top, 0px) - var(--safe-bottom, 0px)));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px 4px;
+}
+.advanced-fields.proxy-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 400px) {
+  .advanced-fields.proxy-fields { column-gap: 8px; }
+  .advanced-fields :deep(.n-form-item-label) { font-size: 13px; }
+  .proxy-editor :deep(.n-dynamic-input-item) { flex-wrap: wrap; }
+  .proxy-editor :deep(.n-dynamic-input-item__input) { flex-basis: 100%; }
+}
 .proxy-editor :deep(.n-input-number) { width: 100%; }
+.selected-node, .custom-title { display: flex; gap: 8px; align-items: baseline; margin-bottom: 14px; overflow-wrap: anywhere; }
+.selected-node { padding: 8px 12px; background: var(--launcher-surface); border-radius: 4px; }
+.custom-title { justify-content: space-between; }
+.advanced-fields { margin-top: 12px; }
+.proxy-fields > * { min-width: 0; }
+.proxy-editor :deep(.n-form-item-feedback-wrapper) { overflow-wrap: anywhere; }
+.proxy-editor :deep(.n-dynamic-input-item__input) { min-width: 0; }
 .proxy-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));

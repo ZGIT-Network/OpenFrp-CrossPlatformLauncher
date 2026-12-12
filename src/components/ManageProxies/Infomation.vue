@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { hostAndPort, proxyDomains } from '@/utils/proxies';
+import { hostAndPort, tunnelDomains } from '@/utils/proxies';
 
 const props = defineProps<{
   proxy: Struct.UserProxy;
@@ -10,7 +10,7 @@ const copyLink = (url: string) => {
   props.copyFallback(url);
 };
 
-const domains = computed(() => proxyDomains(props.proxy.domain));
+const domains = computed(() => tunnelDomains(props.proxy));
 
 // 检查是否为TCP/UDP类型
 const isTcpOrUdp = (proxyType: string) => {
@@ -148,7 +148,7 @@ const shouldShowRemotePort = (proxyType: string, remotePort: number) => {
       </n-gi>
       
       <!-- CNAME地址 - 仅HTTP/HTTPS类型和有域名时显示 -->
-      <n-gi v-if="!isTcpOrUdp(proxy.proxyType) && proxy.domain && proxy.nodeHostname">
+      <n-gi v-if="!isTcpOrUdp(proxy.proxyType) && domains.length && proxy.nodeHostname">
         <n-descriptions bordered :cols="1">
           <n-descriptions-item label="CNAME地址">
             <n-tooltip trigger="hover">

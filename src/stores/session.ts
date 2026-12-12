@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import {
-  authorization, callApi, errorMessage, getSessionVersion, requestApi, setAuthorization,
+  type Credential, currentCredential, forgetWebSession, callApi, errorMessage, getSessionVersion, requestApi, setAuthorization,
 } from '@/utils/apiClient';
 
 interface UserResponse {
@@ -14,7 +14,7 @@ export const useSessionStore = defineStore('session', () => {
   const userInfo = ref<Struct.UserInfo>();
   const loading = ref(false);
   const profileError = ref('');
-  const signedIn = computed(() => !!authorization.value);
+  const signedIn = computed(() => !!currentCredential.value);
   let pending: Promise<void> | undefined;
 
   watch(signedIn, (active) => {
@@ -50,18 +50,18 @@ export const useSessionStore = defineStore('session', () => {
     return pending;
   }
 
-  async function signIn(value: string, isCurrent = () => true) {
+  async function signIn(value: Credential, isCurrent = () => true) {
     const version = getSessionVersion();
-    const credential = value.trim();
+    const credential = typeof value === 'string' ? value.trim() : value;
     if (!credential) throw new Error('请输入 Authorization');
     const result = await requestApi<UserResponse>('getUserInfo', credential, { method: 'POST', body: {} });
-    if (!result.data.flag || !result.data.data) {
-      throw new Error(result.data.msg || '登录失败：无效的 Authorization');
+    if (!result.data.flag || !result.data.data || !(result.data.data.id > 0)) {
+      throw new Error(result.data.msg || '登录失败，未获取到有效的用户信息');
     }
     if (version !== getSessionVersion() || !isCurrent()) {
       throw new Error('本次登录已取消');
     }
-    setAuthorization(result.headers.authorization?.trim() || credential);
+    setAuthorization(typeof credential === 'string' ? result.headers.authorization?.trim() || credential : credential);
     userInfo.value = result.data.data;
     loading.value = false;
     pending = undefined;
@@ -69,15 +69,18 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   async function signOut() {
-    const credential = authorization.value;
+    const credential = currentCredential.value;
     setAuthorization('');
-    if (credential) {
+    if (!credential) return;
+    try {
       const response = await requestApi<{ flag: boolean; msg?: string }>(
         'logout', credential, { method: 'POST', body: {} }
       );
       if (!response.data.flag && response.status !== 401) {
         throw new Error(response.data.msg || '服务端退出登录失败');
       }
+    } finally {
+      forgetWebSession(credential);
     }
   }
 

@@ -15,8 +15,9 @@ import { useRoute } from 'vue-router';
 import { v4 as uuid } from 'uuid';
 import authhelpimage from '@/assets/authhelpimage.vue';
 import { useSessionStore } from '@/stores/session';
-import { errorMessage } from '@/utils/apiClient';
-import { formatBandwidth, formatTraffic } from '@/utils/accountFormat';
+import { type Credential, errorMessage, forgetWebSession } from '@/utils/apiClient';
+import AccountDetails from './AccountDetails.vue';
+import ColoredLog from './ColoredLog.vue';
 import { globalLogService } from '@/services/logService';
 import { frpcDownloading } from '@/services/tunnelRuntime';
 import { useAppUpdates } from '@/services/appUpdates';
@@ -43,12 +44,25 @@ watch(() => route.query.section, (section) => {
 const currentVersion = ref('获取中...');
 const checking = ref(false);
 const logs = computed(() => globalLogService.entries.value
-  .filter(entry => !entry.tunnel).slice(-150).map(entry => entry.text).join('\n'));
+  .filter(entry => !entry.tunnel).slice(-150));
 const expectedFrpcFilename = ref('');
 const appDataDirPath = ref('');
 const manualModeVisible = ref(false);
 const frpcBusy = ref(false);
 const downloading = frpcDownloading;
+let frpcNotice: ReturnType<typeof message.warning> | undefined;
+let lastFrpcNotice = '';
+let lastFrpcNoticeAt = 0;
+
+function reportFrpc(text: string, type: 'success' | 'warning' | 'error') {
+  const now = Date.now();
+  if (lastFrpcNotice === text && now - lastFrpcNoticeAt < 2000) return;
+  lastFrpcNotice = text;
+  lastFrpcNoticeAt = now;
+  frpcNotice?.destroy();
+  frpcNotice = message[type](text);
+  globalLogService.appendSystemLog(text, type);
+}
 
 async function downloadFrpc() {
   if (downloading.value || frpcBusy.value) return;
@@ -56,9 +70,9 @@ async function downloadFrpc() {
   downloading.value = true;
   try {
     const result = await invoke<string>('download_frpc');
-    message.success(result);
+    reportFrpc(result, 'success');
   } catch (error) {
-    message.error(`下载失败：${errorMessage(error)}`);
+    reportFrpc(`安装失败：${errorMessage(error)}`, 'error');
   } finally {
     downloading.value = false;
   }
@@ -68,11 +82,10 @@ async function getFrpcVersion(): Promise<boolean> {
   frpcBusy.value = true;
   try {
     const version = await invoke<string>('get_frpc_cli_version');
-    globalLogService.appendSystemLog(`本地 Frpc 版本：${version}`);
-    message.success(`当前版本：${version}`);
+    reportFrpc(`本地 Frpc 版本：${version}`, 'success');
     return true;
   } catch (error) {
-    message.warning(errorMessage(error, '获取 Frpc 版本失败'));
+    reportFrpc(errorMessage(error, '获取 Frpc 版本失败'), 'warning');
     return false;
   } finally {
     frpcBusy.value = false;
@@ -157,7 +170,21 @@ function helpDrawer(type: 'quickstart' | 'authorization') {
 }
 
 type LoginMode = 'oauth' | 'argo' | 'authorization';
+const loginTab = ref<LoginMode>('argo');
 const loginMode = ref<LoginMode | null>(null);
+const loginStatus = ref('');
+const loginFailure = ref('');
+const loginProviders = [
+  { name: 'argo', label: 'Argo', title: '远程安全登录 (Argo)', action: '开始远程登录', hint: '将生成一次性密钥并请求授权，需在浏览器完成确认。', start: remoteLogin },
+  { name: 'oauth', label: 'Natayark ID', title: '通过 NatayarkID 登录', action: 'OAuth 登录', hint: isAndroid ? '在浏览器中登录 Natayark ID，然后返回启动器。' : '在授权窗口中登录 Natayark ID，完成后将自动返回。', start: oauthLogin },
+] as const;
+
+function selectLoginTab(tab: LoginMode) {
+  if (tab === loginTab.value) return;
+  resetLogin();
+  Authorization.value = '';
+  loginTab.value = tab;
+}
 const Authorization = ref('');
 let generation = 0;
 let argoId = '';
@@ -170,6 +197,8 @@ let oauthCloseUnlisten: (() => void) | undefined;
 function resetLogin() {
   generation++;
   loginMode.value = null;
+  loginStatus.value = '';
+  loginFailure.value = '';
   oauthUnlisten?.();
   oauthUnlisten = undefined;
   oauthCloseUnlisten?.();
@@ -188,8 +217,14 @@ function cancelLogin() {
   message.info('已取消登录');
 }
 
-async function finishLogin(auth: string, attempt: number) {
-  await session.signIn(auth, () => attempt === generation);
+async function finishLogin(auth: Credential, attempt: number) {
+  loginStatus.value = '正在验证账户信息…';
+  try {
+    await session.signIn(auth, () => attempt === generation);
+  } catch (error) {
+    forgetWebSession(auth);
+    throw error;
+  }
   if (attempt !== generation) return;
   Authorization.value = '';
   message.success('登录成功');
@@ -198,28 +233,31 @@ async function finishLogin(auth: string, attempt: number) {
 
 function loginError(error: unknown, attempt: number) {
   if (attempt !== generation) return;
-  message.error(`登录失败：${errorMessage(error, '请稍后重试')}`);
   resetLogin();
+  loginFailure.value = errorMessage(error, '登录失败，请稍后重试');
 }
 
 interface OAuthResult {
   attemptId: string;
   flag: boolean;
   msg?: string;
-  authorization?: string;
+  sessionId?: string;
 }
 
 async function oauthLogin() {
   if (loginMode.value) return;
+  loginFailure.value = '';
+  loginStatus.value = '正在获取 Natayark ID 登录地址…';
   loginMode.value = 'oauth';
   const attempt = ++generation;
   try {
     const unlisten = await listen<OAuthResult>('oauth-auth', ({ payload }) => {
       if (attempt !== generation || payload.attemptId !== oauthId) return;
-      if (!payload.flag || !payload.authorization) {
+      if (!payload.flag || !payload.sessionId) {
         loginError(payload.msg || '未获得授权信息', attempt);
       } else {
-        void finishLogin(payload.authorization, attempt).catch(error => loginError(error, attempt));
+        void finishLogin({ sessionId: payload.sessionId }, attempt)
+          .catch(error => loginError(`Natayark ID 会话验证失败：${errorMessage(error)}`, attempt));
       }
     });
     if (attempt !== generation) {
@@ -243,11 +281,12 @@ async function oauthLogin() {
     oauthId = attemptId;
     const { loginUrl } = await invoke<{ loginUrl: string }>('start_local_oauth_server', { attemptId });
     if (attempt !== generation) return;
+    loginStatus.value = '请在授权窗口中完成登录。';
     async function openInBrowser() {
       if (attempt !== generation) return;
       try {
+        loginStatus.value = '请在浏览器中完成登录，然后返回启动器。';
         await openUrl(loginUrl);
-        if (attempt === generation) message.info('请在浏览器中完成授权');
       } catch {
         if (attempt !== generation) return;
         dialog.info({
@@ -257,14 +296,14 @@ async function oauthLogin() {
         });
       }
     }
-    if (isAndroid || await WebviewWindow.getByLabel('oauth-login')) {
+    if (isAndroid || await WebviewWindow.getByLabel('oauth-login').catch(() => true)) {
       await openInBrowser();
       return;
     }
     if (attempt !== generation) return;
     try {
       const window = new WebviewWindow('oauth-login', {
-        url: loginUrl, title: 'NatayarkID 登录', width: 520, height: 720, resizable: true, center: true,
+        url: loginUrl, title: 'Natayark ID 登录', width: 520, height: 720, resizable: true, center: true,
       });
       oauthWindow = window;
       void window.once('tauri://error', () => {
@@ -299,6 +338,8 @@ async function oauthLogin() {
 
 async function remoteLogin() {
   if (loginMode.value) return;
+  loginFailure.value = '';
+  loginStatus.value = '正在请求 Argo 授权…';
   loginMode.value = 'argo';
   const attempt = ++generation;
   try {
@@ -314,6 +355,7 @@ async function remoteLogin() {
     }
     await openUrl(url.href);
     if (attempt !== generation) return;
+    loginStatus.value = '正在等待授权（最长 5 分钟）...';
     const auth = await argoWaitAuthorization(request_uuid);
     if (attempt !== generation) return;
     await finishLogin(auth, attempt);
@@ -327,6 +369,7 @@ async function remoteLogin() {
 }
 async function authLogin() {
   if (loginMode.value) return;
+  loginFailure.value = '';
   loginMode.value = 'authorization';
   const attempt = ++generation;
   try { await finishLogin(Authorization.value, attempt); }
@@ -340,6 +383,7 @@ function logout() {
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
+        selectLoginTab('argo');
         await session.signOut();
         message.success('已退出登录');
       } catch {
@@ -517,10 +561,7 @@ async function onFileChange(event: Event) {
 <template>
   <n-space vertical :size="12">
     <n-h2 style="margin-bottom: 0;">设置</n-h2>
-    <n-alert type="warning">
-      您当前正在使用 Beta 测试版本，可能存在一些问题，请谨慎在生产环境使用。
-      <br />若遇到问题，请及时反馈。
-    </n-alert>
+    <n-alert type="warning">您当前正在使用 Beta 测试版本，可能存在一些问题，请谨慎在生产环境使用。<br />若遇到问题，请及时反馈。</n-alert>
 
     <n-card v-if="session.signedIn" title="已登录">
       <template #header-extra><n-button tertiary @click="logout">退出登录</n-button></template>
@@ -543,14 +584,7 @@ async function onFileChange(event: Event) {
           </template>
           <template #description>{{ userInfo.email }}</template>
         </n-thing>
-        <n-descriptions :column="2">
-          <n-descriptions-item label="隧道数">{{ userInfo.used }} / {{ userInfo.proxies }}</n-descriptions-item>
-          <n-descriptions-item label="带宽速率 (上 / 下)">
-            {{ formatBandwidth(userInfo.outLimit) }} / {{ formatBandwidth(userInfo.inLimit) }}
-          </n-descriptions-item>
-          <n-descriptions-item label="注册时间">{{ userInfo.regTime }}</n-descriptions-item>
-          <n-descriptions-item label="剩余流量">{{ formatTraffic(userInfo.traffic) }}</n-descriptions-item>
-        </n-descriptions>
+        <AccountDetails :user="userInfo" />
       </n-space>
       <n-space v-else-if="session.profileError" justify="space-between" align="center">
         <n-text type="warning">{{ session.profileError }}</n-text>
@@ -560,48 +594,35 @@ async function onFileChange(event: Event) {
     </n-card>
 
     <n-card v-else title="用户登录">
-      <n-tabs type="bar" animated class="login-tabs">
-        <n-tab-pane name="oauth" tab="通过 NatayarkID 登录">
-          <template #tab>
-            <span class="login-tab-full">通过 NatayarkID 登录</span>
-            <span class="login-tab-short">NatayarkID</span>
-          </template>
-          <n-space align="center">
-            <n-button type="primary" :loading="loginMode === 'oauth'" :disabled="!!loginMode" @click="oauthLogin">OAuth 登录</n-button>
-            <n-button v-if="loginMode === 'oauth'" @click="cancelLogin">取消</n-button>
-          </n-space>
+      <n-tabs :value="loginTab" type="bar" class="login-tabs" @update:value="selectLoginTab">
+        <n-tab-pane v-for="provider in loginProviders" :key="provider.name" :name="provider.name">
+          <template #tab><span class="login-tab-full">{{ provider.title }}</span><span class="login-tab-short">{{ provider.label }}</span></template>
+          <div class="login-panel">
+            <n-text depth="3" role="status">{{ loginStatus || provider.hint }}</n-text>
+            <div class="login-actions">
+              <n-button type="primary" :loading="loginMode === provider.name" :disabled="!!loginMode"
+                @click="provider.start">{{ loginMode ? '等待登录' : provider.action }}</n-button>
+              <n-button v-if="loginMode" @click="cancelLogin">取消</n-button>
+            </div>
+          </div>
         </n-tab-pane>
-        <n-tab-pane name="remote" tab="远程安全登录 (Argo)">
-          <template #tab>
-            <span class="login-tab-full">远程安全登录 (Argo)</span>
-            <span class="login-tab-short">Argo</span>
-          </template>
-          <n-space vertical>
-            <n-text depth="3">将生成一次性密钥并请求授权，需在浏览器完成确认。</n-text>
-            <n-space>
-              <n-button type="primary" :loading="loginMode === 'argo'" :disabled="!!loginMode" @click="remoteLogin">开始远程登录</n-button>
-              <n-button :disabled="loginMode !== 'argo'" @click="cancelLogin">取消</n-button>
-            </n-space>
-            <n-text v-if="loginMode === 'argo'">正在等待授权（最长 5 分钟）...</n-text>
-          </n-space>
-        </n-tab-pane>
-        <n-tab-pane name="authorization" tab="通过 Authorization 登录（已弃用）">
-          <template #tab>
-            <span class="login-tab-full">通过 Authorization 登录（已弃用）</span>
-            <span class="login-tab-short">Authorization</span>
-          </template>
-          <n-form @submit.prevent="authLogin">
-            <n-text depth="3" class="login-tab-short">Authorization 登录方式已弃用。</n-text>
-            <n-form-item label="请输入在面板获取的 Authorization">
-              <n-input v-model:value="Authorization" type="password" placeholder="Authorization" :disabled="!!loginMode" />
+        <n-tab-pane name="authorization">
+          <template #tab><span class="login-tab-full">通过 Authorization 登录（已弃用）</span><span class="login-tab-short">手动登录</span></template>
+          <n-form class="login-panel" @submit.prevent="authLogin">
+            <n-text depth="3">Authorization 登录已弃用，建议使用 Argo。</n-text>
+            <div class="manual-auth">
+              <n-input v-model:value="Authorization" type="password" placeholder="请输入在面板获取的 Authorization"
+                aria-label="Authorization" :disabled="!!loginMode" />
               <n-button quaternary circle aria-label="Authorization 登录帮助" @click="helpDrawer('authorization')">
                 <template #icon><n-icon><HelpCircleOutline /></n-icon></template>
               </n-button>
-            </n-form-item>
-            <n-button type="primary" attr-type="submit" :loading="loginMode === 'authorization'" :disabled="!!loginMode">登录</n-button>
+            </div>
+            <n-button type="primary" attr-type="submit" :loading="loginMode === 'authorization'"
+              :disabled="!!loginMode || !Authorization.trim()">登录</n-button>
           </n-form>
         </n-tab-pane>
       </n-tabs>
+      <n-alert v-if="loginFailure" type="error" role="alert" class="login-failure">{{ loginFailure }}</n-alert>
     </n-card>
 
     <n-card>
@@ -633,7 +654,7 @@ async function onFileChange(event: Event) {
               </n-popconfirm>
             </n-space>
             <n-text v-if="isAndroid" depth="3">Frpc 随安卓安装包更新。</n-text>
-            <n-card title="运行日志"><n-log :rows="8" :log="logs" trim /></n-card>
+            <n-card title="运行日志"><ColoredLog :rows="8" :entries="logs" /></n-card>
           </n-space>
         </n-collapse-item>
 
@@ -765,12 +786,27 @@ async function onFileChange(event: Event) {
 .background-slider { width: min(200px, 55vw); }
 .background-address { width: min(320px, 55vw); }
 .doh-select { width: min(260px, 55vw); }
+.login-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 4px;
+}
+.login-actions, .manual-auth { display: flex; align-items: center; gap: 8px; }
+.manual-auth { width: min(100%, 440px); }
+.login-failure { margin-top: 12px; }
 .login-tab-short { display: none; }
-@media (max-width: 700px) {
-  .login-tabs { --n-tab-gap: 12px !important; }
-  .login-tabs :deep(.n-tabs-tab) { min-height: 44px; }
+@media (max-width: 980px) {
   .login-tab-full { display: none; }
   .login-tab-short { display: inline; }
+}
+@media (max-width: 700px) {
+  .login-tabs { --n-tab-gap: clamp(12px, 5vw, 24px) !important; }
+  .login-tabs :deep(.n-tabs-tab) { min-height: 44px; }
+  .login-actions { width: 100%; }
+  .login-actions .n-button:first-child { flex: 1; }
+  .login-panel .n-button { min-height: 42px; }
 }
 </style>
 <style>

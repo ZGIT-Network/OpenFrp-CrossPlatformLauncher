@@ -8,7 +8,9 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AccountDetails: typeof import('./src/components/AccountDetails.vue')['default']
     Card: typeof import('./src/components/CreateProxies/Card.vue')['default']
+    ColoredLog: typeof import('./src/components/ColoredLog.vue')['default']
     CreateProxies: typeof import('./src/components/CreateProxies/index.vue')['default']
     Edit: typeof import('./src/components/ManageProxies/Edit.vue')['default']
     FrpcManager: typeof import('./src/components/FrpcManager.vue')['default']
@@ -34,6 +36,7 @@ declare module 'vue' {
     NDrawer: typeof import('naive-ui')['NDrawer']
     NDrawerContent: typeof import('naive-ui')['NDrawerContent']
     NDropdown: typeof import('naive-ui')['NDropdown']
+    NDynamicInput: typeof import('naive-ui')['NDynamicInput']
     NEllipsis: typeof import('naive-ui')['NEllipsis']
     NEmpty: typeof import('naive-ui')['NEmpty']
     Network: typeof import('./src/components/Network.vue')['default']
@@ -56,7 +59,6 @@ declare module 'vue' {
     NList: typeof import('naive-ui')['NList']
     NListItem: typeof import('naive-ui')['NListItem']
     NLoadingBarProvider: typeof import('naive-ui')['NLoadingBarProvider']
-    NLog: typeof import('naive-ui')['NLog']
     NMenu: typeof import('naive-ui')['NMenu']
     NMessageProvider: typeof import('naive-ui')['NMessageProvider']
     NModal: typeof import('naive-ui')['NModal']

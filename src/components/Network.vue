@@ -320,5 +320,6 @@ onMounted(() => {
 .diagnostics-table td { overflow-wrap: anywhere; }
 @media (max-width: 420px) {
   .diagnostics-table th { width: 72px; }
+  .service-row { flex-direction: column; align-items: flex-start; gap: 2px; }
 }
 </style>

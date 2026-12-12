@@ -2,7 +2,7 @@
 import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useDialog, useMessage } from 'naive-ui';
 import { useRouter } from 'vue-router';
-import { Refresh } from '@vicons/ionicons5';
+import { CopyOutline, FlashOutline, Refresh, StopCircleOutline, TimeOutline } from '@vicons/ionicons5';
 import copy from 'copy-to-clipboard';
 import frpApiGetUserProxies from '@/requests/frpApi/frpApiGetUserProxies';
 import frpApiRemoveProxy from '@/requests/frpApi/frpApiRemoveProxy';
@@ -15,7 +15,7 @@ import GetConf from '@/components/ManageProxies/GetConf.vue';
 import Menu from '@/components/ManageProxies/Menu.vue';
 import { useSessionStore } from '@/stores/session';
 import { errorMessage } from '@/utils/apiClient';
-import { hostAndPort, proxyRemoteAddress } from '@/utils/proxies';
+import { hostAndPort, editorButtonProps, proxyRemoteAddress } from '@/utils/proxies';
 import { isAndroid } from '@/utils/platform';
 import { notifySystem, useTunnelStartedNotice } from '@/services/tunnelNotifications';
 import {
@@ -56,8 +56,34 @@ const filtered = computed(() => {
 });
 const external = computed(() => {
   const ids = new Set(rows.value.map(row => row.id));
-  return Array.from(runningTunnels.value.values()).filter(tunnel => tunnel.external && !ids.has(tunnel.id));
+  return Array.from(runningTunnels.value.values())
+    .filter(tunnel => tunnel.external && !ids.has(tunnel.id))
+    .sort((a, b) => a.startedAt - b.startedAt);
 });
+
+// Tick so 「已运行」 stays current; only while the list is visible.
+const now = ref(Date.now());
+let clockTimer: ReturnType<typeof setInterval> | undefined;
+watch(() => external.value.length, (count) => {
+  if (clockTimer) clearInterval(clockTimer);
+  clockTimer = count ? setInterval(() => { now.value = Date.now(); }, 1000) : undefined;
+}, { immediate: true });
+onUnmounted(() => { if (clockTimer) clearInterval(clockTimer); });
+
+function uptime(startedAt: number): string {
+  if (!startedAt) return '';
+  const seconds = Math.max(0, Math.floor(now.value / 1000 - startedAt));
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} 分 ${seconds % 60} 秒`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} 小时 ${minutes % 60} 分`;
+}
+async function stopAllExternal() {
+  for (const tunnel of external.value) {
+    if (!pendingTunnels.has(tunnel.id)) await stop(tunnel.id).catch(() => {});
+  }
+}
 const colors = { tcp: 'success', udp: 'warning', http: 'info', https: 'primary' } as const;
 function typeColor(type: string) {
   return colors[type.toLowerCase() as keyof typeof colors] || 'default';
@@ -167,8 +193,10 @@ function editProxy(proxy: Struct.UserProxy) {
   const window = dialog.info({
     title: `编辑隧道 ${proxy.proxyName}`,
     showIcon: false, maskClosable: false,
-    style: { width: 'min(560px, calc(100vw - 32px))' },
+    style: { width: 'min(610px, calc(100vw - 32px))' },
     positiveText: '保存', negativeText: '取消',
+    positiveButtonProps: editorButtonProps,
+    negativeButtonProps: editorButtonProps,
     content: () => h(Edit, {
       isEditMode: true, editConfig: proxy, watchDog: submit.value,
       async fallback(valid, body) {
@@ -236,15 +264,46 @@ function selectAction(key: string, row: Row) {
   <n-space vertical :size="12">
     <n-h2 style="margin-bottom: 3px;">隧道管理</n-h2>
 
-    <n-card v-if="external.length" title="外部快速启动隧道">
-      <n-list bordered hoverable>
-        <n-list-item v-for="tunnel in external" :key="tunnel.id">
-          <n-space justify="space-between" align="center" style="width: 100%;">
-            <n-text strong>外部隧道 #{{ tunnel.id }}</n-text>
-            <n-button type="error" size="small" :loading="pendingTunnels.has(tunnel.id)" @click="stop(tunnel.id)">停止</n-button>
-          </n-space>
-        </n-list-item>
-      </n-list>
+    <n-card v-if="external.length" class="external-card" size="small">
+      <template #header>
+        <div class="external-header">
+          <n-icon class="external-icon"><FlashOutline /></n-icon>
+          <div class="external-heading">
+            <n-text strong>外部快速启动隧道</n-text>
+            <n-text depth="3" class="external-caption">通过快速启动链接在本机拉起，未登录该账户</n-text>
+          </div>
+        </div>
+      </template>
+      <template #header-extra>
+        <n-button size="tiny" quaternary type="error" :disabled="!external.length" @click="stopAllExternal">
+          全部停止
+        </n-button>
+      </template>
+      <div class="external-list">
+        <div v-for="tunnel in external" :key="tunnel.id" class="external-row">
+          <div class="external-main">
+            <div class="external-title">
+              <n-tag type="success" size="small" :bordered="false">运行中</n-tag>
+              <n-text strong>#{{ tunnel.id }}</n-text>
+              <n-text v-if="tunnel.name" strong class="external-name">{{ tunnel.name }}</n-text>
+            </div>
+            <div class="external-meta">
+              <button v-if="tunnel.remote" type="button" class="external-attr" title="复制远程地址"
+                @click="copyText(tunnel.remote)">
+                <n-icon><CopyOutline /></n-icon>{{ tunnel.remote }}
+              </button>
+              <span v-if="tunnel.startedAt" class="external-attr">
+                <n-icon><TimeOutline /></n-icon>已运行 {{ uptime(tunnel.startedAt) }}
+              </span>
+            </div>
+          </div>
+          <n-button size="small" type="error" secondary :loading="pendingTunnels.has(tunnel.id)"
+            @click="stop(tunnel.id)">
+            <template #icon><n-icon><StopCircleOutline /></n-icon></template>
+            停止
+          </n-button>
+        </div>
+      </div>
     </n-card>
 
     <n-card v-if="!session.signedIn">
@@ -258,19 +317,19 @@ function selectAction(key: string, row: Row) {
         <n-button text type="primary" @click="router.push({ path: '/settings', query: { section: 'background' } })">后台运行设置</n-button>
       </n-alert>
       <n-card>
-        <n-space justify="space-between" align="center">
-          <n-space align="center" :size="8">
+        <div class="tunnel-toolbar">
+          <div class="tunnel-filters">
             <n-input v-model:value="search" placeholder="输入 ID、名称或端口筛选" clearable class="tunnel-search" />
             <n-select v-model:value="filter" :options="filterOptions" class="protocol-filter" aria-label="隧道协议" />
             <n-button :loading="loading" @click="fetchList()">
               <template #icon><n-icon><Refresh /></n-icon></template>
               刷新
             </n-button>
-          </n-space>
+          </div>
           <n-statistic v-if="session.userInfo" label="隧道（已用 / 总计）" :value="session.userInfo.used">
             <template #suffix>/ {{ session.userInfo.proxies }}</template>
           </n-statistic>
-        </n-space>
+        </div>
       </n-card>
 
       <n-alert v-if="listError" type="warning" title="获取隧道列表失败">{{ listError }}</n-alert>
@@ -327,8 +386,21 @@ function selectAction(key: string, row: Row) {
   gap: 12px;
 }
 .tunnel-grid :deep(.n-card-header) { gap: 8px; }
-.tunnel-search { width: min(240px, 55vw); }
+.tunnel-toolbar, .tunnel-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.tunnel-toolbar { justify-content: space-between; }
+.tunnel-search { width: 240px; }
 .protocol-filter { width: 110px; }
+@media (max-width: 600px) {
+  .tunnel-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    width: 100%;
+  }
+  .tunnel-search { width: 100%; grid-column: 1 / -1; }
+  .protocol-filter { width: 100%; }
+  .tunnel-toolbar .n-statistic { display: flex; align-items: baseline; gap: 8px; }
+  .tunnel-toolbar :deep(.n-statistic-value) { font-size: 16px; }
+}
 .tunnel-addresses {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -351,4 +423,57 @@ function selectAction(key: string, row: Row) {
   cursor: pointer;
 }
 .tunnel-address:hover { text-decoration: underline; }
+
+.external-card :deep(.n-card-header) { align-items: flex-start; }
+.external-header { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.external-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 16px;
+  color: #4a9cff;
+  background: rgba(74, 156, 255, 0.14);
+}
+.external-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.external-caption { font-size: 12px; font-weight: 400; line-height: 1.3; }
+.external-list { display: flex; flex-direction: column; gap: 8px; }
+.external-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.08);
+  border: 1px solid rgba(128, 128, 128, 0.14);
+}
+.external-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.external-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.external-name { overflow-wrap: anywhere; }
+.external-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
+.external-attr {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  color: inherit;
+  opacity: 0.68;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+button.external-attr { cursor: pointer; }
+button.external-attr:hover { opacity: 1; text-decoration: underline; }
+@media (max-width: 520px) {
+  .external-row { align-items: stretch; flex-direction: column; }
+  .external-row > .n-button { width: 100%; }
+}
 </style>

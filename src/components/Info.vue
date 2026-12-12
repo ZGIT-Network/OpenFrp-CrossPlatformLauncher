@@ -62,7 +62,7 @@ onMounted(() => {
                 感谢您使用 OpenFrp Cross Platform Launcher。<br />
                 本项目是 OpenFrp 的跨平台启动器，基于新技术 Tauri 2 开发。<br /><br />
                 
-                得益于 Tauri2 的强大能力，本项目可以跨平台使用，支持 Windows、MacOS、Linux 等操作系统。<br /><br />
+                得益于 Tauri2 的强大能力，本项目可以跨平台使用，支持 Windows、MacOS、Linux、Android 等操作系统。<br /><br />
 
                 <div v-external>
                     源代码地址：<a href="https://github.com/ZGIT-Network/OpenFrp-CrossPlatformLauncher">https://github.com/ZGIT-Network/OpenFrp-CrossPlatformLauncher</a><br />

@@ -8,7 +8,7 @@ OpenFrp CPL 跨平台启动器
 
 ## 安卓
 
-安卓端支持账号登录、创建和管理隧道、启动和停止 Frpc、运行日志及节点连通性测试。NatayarkID 和 Argo 登录会在系统浏览器中打开。
+安卓端支持账号登录、创建和管理隧道、启动和停止 Frpc、运行日志及节点连通性测试。默认使用 Argo 登录，也可以切换到 Natayark ID。安卓端请在系统浏览器中完成授权，再返回启动器查看登录结果。
 
 锁屏或切到后台前，可在启动器的「设置 → 启动器设置」打开系统电池设置，把 OpenFrp 的电池使用设为「不受限制」或加入电池优化的例外列表。部分厂商还需在应用管理中允许后台活动。Android 13 及以上可在同一页申请通知权限，授权后可从常驻通知查看或停止隧道。参见 [Android 后台电量管理](https://developer.android.com/training/monitoring-device-state/doze-standby)。
 

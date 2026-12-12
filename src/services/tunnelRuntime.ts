@@ -7,9 +7,14 @@ import { globalLogService } from '@/services/logService';
 interface RunningTunnel {
   id: string;
   external: boolean;
+  name: string;
+  remote: string;
+  startedAt: number;
 }
 
-interface TunnelStart extends RunningTunnel {
+interface TunnelStart {
+  id: string;
+  external: boolean;
   name: string;
   token: string;
   remote: string;
