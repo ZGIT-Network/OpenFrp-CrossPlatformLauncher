@@ -1,11 +1,17 @@
 name: Compile And Release
 on:
   push:
-    branches:    
+    branches:
+      - main
       - stable
+  pull_request:
 
 jobs:
+  android:
+    uses: ./.github/workflows/android-build.yml
+
   release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/stable'
     permissions:
       contents: write
     strategy:

@@ -10,6 +10,12 @@ permissions:
   deployments: write
 
 jobs:
+  android:
+    uses: ./.github/workflows/android-build.yml
+    with:
+      release: ${{ startsWith(github.ref, 'refs/tags/') }}
+    secrets: inherit
+
   release:
     strategy:
       fail-fast: false
@@ -332,8 +338,8 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
 
   process-updates:
-    needs: release
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [release, android]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.release.result == 'success' }}
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -366,7 +372,7 @@ jobs:
           mkdir -p release_files
           
           # 复制所有二进制文件和签名文件
-          find artifacts -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.dmg" -o -name "*.zip" -o -name "*.sig" \) | while read -r file; do
+          find artifacts -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.dmg" -o -name "*.zip" -o -name "*.apk" -o -name "*.sig" \) | while read -r file; do
             filename=$(basename "$file")
             if [[ "$filename" == openfrp_cpl.exe ]]; then
               case "$file" in
@@ -399,18 +405,32 @@ jobs:
       - name: Validate and publish the updater manifest
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_RESULT: ${{ needs.android.result }}
         run: |
+          set -euo pipefail
           manifest_dir=$(mktemp -d)
           gh release download "$GITHUB_REF_NAME" --pattern latest.json --dir "$manifest_dir"
-          jq --exit-status --arg version "${GITHUB_REF_NAME#v}" '
+          if [[ "$ANDROID_RESULT" == "success" ]]; then
+            apk="OpenFrp-CPL_${GITHUB_REF_NAME#v}_android-arm64.apk"
+            test -s "artifacts/android-arm64/$apk"
+            test -s "artifacts/android-arm64/$apk.sig"
+            jq --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$apk" \
+              --rawfile signature "artifacts/android-arm64/$apk.sig" '
+                .platforms["android-aarch64"] = {url: $url, signature: ($signature | gsub("[\\r\\n]+$"; ""))}
+              ' "$manifest_dir/latest.json" > "$manifest_dir/update.json"
+          else
+            jq 'del(.platforms["android-aarch64"])' "$manifest_dir/latest.json" > "$manifest_dir/update.json"
+          fi
+          jq --exit-status --arg version "${GITHUB_REF_NAME#v}" --arg android "$ANDROID_RESULT" '
             (.version | ltrimstr("v")) == $version
             and (.platforms as $platforms |
-              ["windows-x86_64", "windows-aarch64", "linux-x86_64", "darwin-x86_64", "darwin-aarch64"] |
+              (["windows-x86_64", "windows-aarch64", "linux-x86_64", "darwin-x86_64", "darwin-aarch64"]
+                + (if $android == "success" then ["android-aarch64"] else [] end)) |
               all(. as $target |
                 ($platforms[$target].signature | type == "string" and length > 0)
                 and ($platforms[$target].url | type == "string" and startswith("https://"))
               )
             )
-          ' "$manifest_dir/latest.json"
-          cp "$manifest_dir/latest.json" "$manifest_dir/update.json"
-          gh release upload "$GITHUB_REF_NAME" "$manifest_dir/update.json" --clobber
+          ' "$manifest_dir/update.json"
+          cp "$manifest_dir/update.json" "$manifest_dir/latest.json"
+          gh release upload "$GITHUB_REF_NAME" "$manifest_dir/latest.json" "$manifest_dir/update.json" --clobber
