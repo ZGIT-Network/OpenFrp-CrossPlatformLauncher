@@ -11,7 +11,7 @@ node_modules
 dist
 dist-ssr
 *.local
-.VSCodeCounter/*
+..VSCodeCounter/*
 
 # Editor directories and files
 .vscode
@@ -26,3 +26,5 @@ dist-ssr
 *.sw?
 .cursor
 .curosr/*
+
+.playwright-cli/

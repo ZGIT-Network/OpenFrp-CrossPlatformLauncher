@@ -1,0 +1,148 @@
+Date : 2026-01-07 00:25:36
+Directory : d:\OpenFrp-CrossPlatformLauncher
+Total : 85 files,  16949 codes, 576 comments, 1766 blanks, all 19291 lines
+
+Languages
++--------------------+------------+------------+------------+------------+------------+
+| language           | files      | code       | comment    | blank      | total      |
++--------------------+------------+------------+------------+------------+------------+
+| vue                |         17 |      7,030 |        112 |        787 |      7,929 |
+| JSON               |          6 |      4,253 |          0 |          7 |      4,260 |
+| Rust               |          6 |      2,251 |        189 |        338 |      2,778 |
+| TypeScript         |         43 |      1,857 |        226 |        273 |      2,356 |
+| Markdown           |          2 |        633 |          0 |        201 |        834 |
+| YAML               |          2 |        412 |         40 |         82 |        534 |
+| HTML               |          2 |        266 |          1 |         40 |        307 |
+| Less               |          3 |        211 |          6 |         32 |        249 |
+| JSON with Comments |          1 |         28 |          2 |          5 |         35 |
+| XML                |          3 |          8 |          0 |          1 |          9 |
++--------------------+------------+------------+------------+------------+------------+
+
+Directories
++----------------------------------------------------------------------------------+------------+------------+------------+------------+------------+
+| path                                                                             | files      | code       | comment    | blank      | total      |
++----------------------------------------------------------------------------------+------------+------------+------------+------------+------------+
+| .                                                                                |         85 |     16,949 |        576 |      1,766 |     19,291 |
+| . (Files)                                                                        |         11 |      4,904 |         28 |        220 |      5,152 |
+| .github                                                                          |          2 |        412 |         40 |         82 |        534 |
+| .github\workflows                                                                |          2 |        412 |         40 |         82 |        534 |
+| public                                                                           |          2 |          7 |          0 |          1 |          8 |
+| src                                                                              |         61 |      8,927 |        301 |      1,119 |     10,347 |
+| src (Files)                                                                      |          4 |        563 |          6 |         93 |        662 |
+| src-tauri                                                                        |          8 |      2,473 |        189 |        342 |      3,004 |
+| src-tauri (Files)                                                                |          2 |        140 |          4 |          9 |        153 |
+| src-tauri\capabilities                                                           |          1 |         99 |          0 |          0 |         99 |
+| src-tauri\src                                                                    |          5 |      2,234 |        185 |        333 |      2,752 |
+| src\assets                                                                       |          2 |          4 |          0 |          0 |          4 |
+| src\components                                                                   |         15 |      5,861 |        109 |        634 |      6,604 |
+| src\components (Files)                                                           |          7 |      4,047 |         29 |        514 |      4,590 |
+| src\components\CreateProxies                                                     |          3 |        573 |         45 |         25 |        643 |
+| src\components\ManageProxies                                                     |          5 |      1,241 |         35 |         95 |      1,371 |
+| src\layouts                                                                      |          3 |      1,081 |          5 |        137 |      1,223 |
+| src\layouts\Header                                                               |          2 |        915 |          5 |        119 |      1,039 |
+| src\layouts\Sidebar                                                              |          1 |        166 |          0 |         18 |        184 |
+| src\requests                                                                     |         24 |        629 |         48 |        116 |        793 |
+| src\requests (Files)                                                             |          1 |          7 |          0 |          2 |          9 |
+| src\requests\argoAccess                                                          |          1 |         15 |          0 |          9 |         24 |
+| src\requests\frpApi                                                              |         20 |        573 |         48 |        100 |        721 |
+| src\requests\oauth                                                               |          2 |         34 |          0 |          5 |         39 |
+| src\router                                                                       |          1 |         64 |          7 |          3 |         74 |
+| src\services                                                                     |          1 |        381 |         56 |         71 |        508 |
+| src\stores                                                                       |          2 |         43 |          7 |         10 |         60 |
+| src\types                                                                        |          5 |         44 |          1 |          4 |         49 |
+| src\utils                                                                        |          4 |        257 |         62 |         51 |        370 |
+| typings                                                                          |          1 |        226 |         18 |          2 |        246 |
+| typings\struct                                                                   |          1 |        226 |         18 |          2 |        246 |
++----------------------------------------------------------------------------------+------------+------------+------------+------------+------------+
+
+Files
++----------------------------------------------------------------------------------+--------------------+------------+------------+------------+------------+
+| filename                                                                         | language           | code       | comment    | blank      | total      |
++----------------------------------------------------------------------------------+--------------------+------------+------------+------------+------------+
+| d:\OpenFrp-CrossPlatformLauncher\.github\workflows\main.yml                      | YAML               |         45 |          2 |         10 |         57 |
+| d:\OpenFrp-CrossPlatformLauncher\.github\workflows\release.yml                   | YAML               |        367 |         38 |         72 |        477 |
+| d:\OpenFrp-CrossPlatformLauncher\OFAPI.md                                        | Markdown           |        601 |          0 |        178 |        779 |
+| d:\OpenFrp-CrossPlatformLauncher\README.md                                       | Markdown           |         32 |          0 |         23 |         55 |
+| d:\OpenFrp-CrossPlatformLauncher\auto-imports.d.ts                               | TypeScript         |         67 |          8 |          1 |         76 |
+| d:\OpenFrp-CrossPlatformLauncher\components.d.ts                                 | TypeScript         |         66 |          6 |          2 |         74 |
+| d:\OpenFrp-CrossPlatformLauncher\index.html                                      | HTML               |         28 |          1 |          3 |         32 |
+| d:\OpenFrp-CrossPlatformLauncher\package-lock.json                               | JSON               |      3,939 |          0 |          1 |      3,940 |
+| d:\OpenFrp-CrossPlatformLauncher\package.json                                    | JSON               |         59 |          0 |          1 |         60 |
+| d:\OpenFrp-CrossPlatformLauncher\public\tauri.svg                                | XML                |          6 |          0 |          1 |          7 |
+| d:\OpenFrp-CrossPlatformLauncher\public\vite.svg                                 | XML                |          1 |          0 |          0 |          1 |
+| d:\OpenFrp-CrossPlatformLauncher\src-tauri\build.rs                              | Rust               |         17 |          4 |          5 |         26 |
+| d:\OpenFrp-CrossPlatformLauncher\src-tauri\capabilities\default.json             | JSON               |         99 |          0 |          0 |         99 |
+| d:\OpenFrp-CrossPlatformLauncher\src-tauri\src\api_proxy.rs                      | Rust               |         70 |         19 |         15 |        104 |
+| d:\OpenFrp-CrossPlatformLauncher\src-tauri\src\argo_access.rs                    | Rust               |        210 |         13 |         27 |        250 |
+| d:\OpenFrp-CrossPlatformLauncher\src-tauri\src\lib.rs                            | Rust               |         13 |          1 |          3 |         17 |
+| d:\OpenFrp-CrossPlatformLauncher\src-tauri\src\main.rs                           | Rust               |      1,801 |        128 |        262 |      2,191 |
+| d:\OpenFrp-CrossPlatformLauncher\src-tauri\src\update.rs                         | Rust               |        140 |         24 |         26 |        190 |
+| d:\OpenFrp-CrossPlatformLauncher\src-tauri\tauri.conf.json                       | JSON               |        123 |          0 |          4 |        127 |
+| d:\OpenFrp-CrossPlatformLauncher\src\App.vue                                     | vue                |        296 |          4 |         48 |        348 |
+| d:\OpenFrp-CrossPlatformLauncher\src\assets\authhelpimage.vue                    | vue                |          3 |          0 |          0 |          3 |
+| d:\OpenFrp-CrossPlatformLauncher\src\assets\vue.svg                              | XML                |          1 |          0 |          0 |          1 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\CreateProxies\Card.vue           | vue                |        164 |         40 |          3 |        207 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\CreateProxies\index.vue          | vue                |        379 |          5 |         19 |        403 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\CreateProxies\style.less         | Less               |         30 |          0 |          3 |         33 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\FrpcManager.vue                  | vue                |        321 |         10 |         57 |        388 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\Home.vue                         | vue                |        362 |          7 |         45 |        414 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\Info.vue                         | vue                |        148 |          1 |         12 |        161 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\Login.vue                        | vue                |        127 |          0 |         14 |        141 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\ManageProxies\Edit.vue           | vue                |        793 |         16 |         42 |        851 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\ManageProxies\GetConf.vue        | vue                |         75 |          6 |          9 |         90 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\ManageProxies\Infomation.vue     | vue                |        182 |         12 |         13 |        207 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\ManageProxies\Menu.vue           | vue                |         84 |          0 |          8 |         92 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\ManageProxies\style.less         | Less               |        107 |          1 |         23 |        131 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\Network.vue                      | vue                |        637 |          2 |         92 |        731 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\ProxyList.vue                    | vue                |        983 |          2 |        117 |      1,102 |
+| d:\OpenFrp-CrossPlatformLauncher\src\components\Settings.vue                     | vue                |      1,469 |          7 |        177 |      1,653 |
+| d:\OpenFrp-CrossPlatformLauncher\src\layouts\Header\index.vue                    | vue                |        841 |          0 |        113 |        954 |
+| d:\OpenFrp-CrossPlatformLauncher\src\layouts\Header\style.less                   | Less               |         74 |          5 |          6 |         85 |
+| d:\OpenFrp-CrossPlatformLauncher\src\layouts\Sidebar\index.vue                   | vue                |        166 |          0 |         18 |        184 |
+| d:\OpenFrp-CrossPlatformLauncher\src\login.html                                  | HTML               |        238 |          0 |         37 |        275 |
+| d:\OpenFrp-CrossPlatformLauncher\src\main.ts                                     | TypeScript         |         23 |          1 |          4 |         28 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\argoAccess\request.ts              | TypeScript         |         15 |          0 |          9 |         24 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\api2.ts                     | TypeScript         |         64 |          6 |         12 |         82 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiChangeProxy.ts        | TypeScript         |         29 |          2 |          5 |         36 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiEditProxy.ts          | TypeScript         |         25 |          2 |          4 |         31 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiForceOff.ts           | TypeScript         |         28 |          2 |          5 |         35 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiForceOffAll.ts        | TypeScript         |         25 |          2 |          4 |         31 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiGetAllGroups.ts       | TypeScript         |         25 |          2 |          4 |         31 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiGetAvailableNode.ts   | TypeScript         |         25 |          2 |          4 |         31 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiGetNodeConf.ts        | TypeScript         |         28 |          2 |          5 |         35 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiGetNodeList.ts        | TypeScript         |         25 |          2 |          6 |         33 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiGetNodeStatus.ts      | TypeScript         |         25 |          2 |          5 |         32 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiGetSignInfo.ts        | TypeScript         |         25 |          2 |          4 |         31 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiGetTrafficHistory.ts  | TypeScript         |         27 |          2 |          4 |         33 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiGetUserInfo.ts        | TypeScript         |         33 |          5 |          7 |         45 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiGetUserProxies.ts     | TypeScript         |         29 |          2 |          5 |         36 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiNewProxy.ts           | TypeScript         |         26 |          2 |          4 |         32 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiRefreshProxyStatus.ts | TypeScript         |         27 |          2 |          4 |         33 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiRemoveProxy.ts        | TypeScript         |         28 |          2 |          5 |         35 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiResetToken.ts         | TypeScript         |         25 |          2 |          4 |         31 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiUseCode.ts            | TypeScript         |         29 |          2 |          5 |         36 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\frpApi\frpApiUserSign.ts           | TypeScript         |         25 |          3 |          4 |         32 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\hitokoto.ts                        | TypeScript         |          7 |          0 |          2 |          9 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\oauth\getLoginUrl.ts               | TypeScript         |         13 |          0 |          3 |         16 |
+| d:\OpenFrp-CrossPlatformLauncher\src\requests\oauth\oauthCallback.ts             | TypeScript         |         21 |          0 |          2 |         23 |
+| d:\OpenFrp-CrossPlatformLauncher\src\router\index.ts                             | TypeScript         |         64 |          7 |          3 |         74 |
+| d:\OpenFrp-CrossPlatformLauncher\src\services\logService.ts                      | TypeScript         |        381 |         56 |         71 |        508 |
+| d:\OpenFrp-CrossPlatformLauncher\src\stores\linkTunnels.ts                       | TypeScript         |         20 |          0 |          5 |         25 |
+| d:\OpenFrp-CrossPlatformLauncher\src\stores\theme.ts                             | TypeScript         |         23 |          7 |          5 |         35 |
+| d:\OpenFrp-CrossPlatformLauncher\src\types\api.ts                                | TypeScript         |          0 |          0 |          1 |          1 |
+| d:\OpenFrp-CrossPlatformLauncher\src\types\frpc.ts                               | TypeScript         |         23 |          0 |          3 |         26 |
+| d:\OpenFrp-CrossPlatformLauncher\src\types\index.d.ts                            | TypeScript         |         11 |          0 |          0 |         11 |
+| d:\OpenFrp-CrossPlatformLauncher\src\types\js-cookie.d.ts                        | TypeScript         |          5 |          0 |          0 |          5 |
+| d:\OpenFrp-CrossPlatformLauncher\src\types\update.ts                             | TypeScript         |          5 |          1 |          0 |          6 |
+| d:\OpenFrp-CrossPlatformLauncher\src\utils\apiClient.ts                          | TypeScript         |         67 |         10 |         12 |         89 |
+| d:\OpenFrp-CrossPlatformLauncher\src\utils\cookies.ts                            | TypeScript         |         49 |          8 |          4 |         61 |
+| d:\OpenFrp-CrossPlatformLauncher\src\utils\linkHandler.ts                        | TypeScript         |         52 |         25 |         13 |         90 |
+| d:\OpenFrp-CrossPlatformLauncher\src\utils\logger.ts                             | TypeScript         |         89 |         19 |         22 |        130 |
+| d:\OpenFrp-CrossPlatformLauncher\src\vite-env.d.ts                               | TypeScript         |          6 |          1 |          4 |         11 |
+| d:\OpenFrp-CrossPlatformLauncher\tsconfig.json                                   | JSON with Comments |         28 |          2 |          5 |         35 |
+| d:\OpenFrp-CrossPlatformLauncher\tsconfig.node.json                              | JSON               |         10 |          0 |          1 |         11 |
+| d:\OpenFrp-CrossPlatformLauncher\typings\struct\index.d.ts                       | TypeScript         |        226 |         18 |          2 |        246 |
+| d:\OpenFrp-CrossPlatformLauncher\update-manifest.json                            | JSON               |         23 |          0 |          0 |         23 |
+| d:\OpenFrp-CrossPlatformLauncher\vite.config.ts                                  | TypeScript         |         51 |         11 |          5 |         67 |
+| Total                                                                            |                    |     16,949 |        576 |      1,766 |     19,291 |
++----------------------------------------------------------------------------------+--------------------+------------+------------+------------+------------+
