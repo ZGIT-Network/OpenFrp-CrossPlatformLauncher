@@ -1,0 +1,91 @@
+name: Android build
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+          shared-key: android-arm64
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;28.2.13676358"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          chmod +x src-tauri/gen/android/gradlew
+
+      - run: npm ci
+
+      - name: Build APK
+        env:
+          RELEASE: ${{ inputs.release }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          OFCPL_ANDROID_FRPC_FLAVOR: ${{ vars.OFCPL_ANDROID_FRPC_FLAVOR }}
+          OFCPL_ANDROID_FRPC_URL: ${{ vars.OFCPL_ANDROID_FRPC_URL }}
+          OFCPL_ANDROID_FRPC_SHA256: ${{ vars.OFCPL_ANDROID_FRPC_SHA256 }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          mkdir -p "$RUNNER_TEMP/ofcpl-android"
+          if [[ "$RELEASE" == "true" ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+            : "${ANDROID_KEYSTORE_BASE64:?Set the Android release keystore secret}"
+            : "${ANDROID_KEYSTORE_PASSWORD:?Set the Android keystore password secret}"
+            : "${ANDROID_KEY_ALIAS:?Set the Android key alias secret}"
+            : "${ANDROID_KEY_PASSWORD:?Set the Android key password secret}"
+            : "${TAURI_PRIVATE_KEY:?Set the Tauri updater signing key secret}"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/ofcpl-android.jks"
+            trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+            chmod 600 "$ANDROID_KEYSTORE_PATH"
+            npm run tauri -- android build --ci --apk --target aarch64
+            apk="$RUNNER_TEMP/ofcpl-android/OpenFrp-CPL_${version}_android-arm64.apk"
+            cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$apk"
+            npm run tauri -- signer sign "$apk"
+            test -s "$apk.sig"
+          else
+            npm run tauri -- android build --ci --apk --target aarch64 --debug
+            apk="$RUNNER_TEMP/ofcpl-android/OpenFrp-CPL_${version}_android-arm64-debug.apk"
+            cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$apk"
+          fi
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$apk"
+          unzip -p "$apk" lib/arm64-v8a/libofcpl_frpc.so | cmp - \
+            src-tauri/gen/android/app/build/generated/frpc/jniLibs/arm64-v8a/libofcpl_frpc.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64
+          path: ${{ runner.temp }}/ofcpl-android/
+          if-no-files-found: error
