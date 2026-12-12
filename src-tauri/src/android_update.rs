@@ -7,9 +7,37 @@ use std::collections::HashMap;
 use std::io::Write;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-const RELEASE: &str = "https://github.com/ZGIT-Network/OpenFrp-CrossPlatformLauncher/releases";
+// The updater manifest is served by our own proxy, which also mirrors the
+// release assets. Keeping it behind one endpoint means the client never has
+// to talk to GitHub directly.
+const MANIFEST: &str = "https://api.zyghit.cn/updater/ofcpl";
+const APK_HOSTS: [&str; 5] = [
+    "api.zyghit.cn",
+    "staticassets.naids.com",
+    "r.zyghit.cn",
+    "i.zyghit.cn",
+    "1dr.zyghit.cn",
+];
 const MAX_APK: usize = 128 * 1024 * 1024;
 static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn is_allowed_apk_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" && url.host_str().is_some_and(|host| APK_HOSTS.contains(&host))
+}
+
+/// Keep redirects on HTTPS and inside the mirror hosts, so a manifest cannot
+/// bounce the download to somewhere unexpected.
+fn mirror_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            attempt.error("APK 下载重定向次数过多")
+        } else if is_allowed_apk_url(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("APK 下载被重定向到不受信任的地址")
+        }
+    })
+}
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -37,7 +65,7 @@ async fn available_update() -> Result<Option<(UpdateInfo, Artifact)>, String> {
         .https_only(true)
         .build()
         .map_err(|e| e.to_string())?
-        .get(format!("{RELEASE}/latest/download/update.json"))
+        .get(MANIFEST)
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -59,9 +87,13 @@ async fn available_update() -> Result<Option<(UpdateInfo, Artifact)>, String> {
     if version <= current {
         return Ok(None);
     }
-    let expected_url =
-        format!("{RELEASE}/download/v{version}/OpenFrp-CPL_{version}_android-arm64.apk");
-    if artifact.url != expected_url || artifact.signature.is_empty() {
+    // The signature is what actually protects us; the URL check only keeps the
+    // download on our own mirrors and on an APK file.
+    let url = reqwest::Url::parse(&artifact.url).map_err(|_| "安卓更新清单包含无效的 APK 地址")?;
+    if !is_allowed_apk_url(&url)
+        || !url.path().ends_with(".apk")
+        || artifact.signature.is_empty()
+    {
         return Err("安卓更新清单缺少有效的 APK 地址或签名".into());
     }
     Ok(Some((
@@ -114,9 +146,10 @@ pub async fn download_and_install_update<R: Runtime>(
 
     let mut response = crate::api_proxy::client_builder(300)
         .https_only(true)
+        .redirect(mirror_redirects())
         .build()
         .map_err(|e| e.to_string())?
-        .get(artifact.url)
+        .get(artifact.url.clone())
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)

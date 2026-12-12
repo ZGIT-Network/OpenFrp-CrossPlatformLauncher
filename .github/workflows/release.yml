@@ -406,22 +406,34 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ANDROID_RESULT: ${{ needs.android.result }}
+          # Release assets are mirrored here and served through our own updater
+          # endpoint, so the manifest never points clients at GitHub.
+          MIRROR_BASE: ${{ vars.OFCPL_MIRROR_BASE || 'https://staticassets.naids.com/ofcpl' }}
         run: |
           set -euo pipefail
           manifest_dir=$(mktemp -d)
           gh release download "$GITHUB_REF_NAME" --pattern latest.json --dir "$manifest_dir"
+          version="${GITHUB_REF_NAME#v}"
           if [[ "$ANDROID_RESULT" == "success" ]]; then
-            apk="OpenFrp-CPL_${GITHUB_REF_NAME#v}_android-arm64.apk"
+            apk="OpenFrp-CPL_${version}_android-arm64.apk"
             test -s "artifacts/android-arm64/$apk"
             test -s "artifacts/android-arm64/$apk.sig"
-            jq --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$apk" \
+            jq --arg url "$MIRROR_BASE/v$version/$apk" \
               --rawfile signature "artifacts/android-arm64/$apk.sig" '
                 .platforms["android-aarch64"] = {url: $url, signature: ($signature | gsub("[\\r\\n]+$"; ""))}
               ' "$manifest_dir/latest.json" > "$manifest_dir/update.json"
           else
             jq 'del(.platforms["android-aarch64"])' "$manifest_dir/latest.json" > "$manifest_dir/update.json"
           fi
-          jq --exit-status --arg version "${GITHUB_REF_NAME#v}" --arg android "$ANDROID_RESULT" '
+          jq --arg base "$MIRROR_BASE" --arg version "$version" '
+            .platforms |= with_entries(
+              .value.url |= sub(
+                "^https://github\\.com/[^/]+/[^/]+/releases/download/v[^/]+/";
+                "\($base)/v\($version)/"
+              )
+            )
+          ' "$manifest_dir/update.json" > "$manifest_dir/mirrored.json"
+          jq --exit-status --arg version "$version" --arg android "$ANDROID_RESULT" '
             (.version | ltrimstr("v")) == $version
             and (.platforms as $platforms |
               (["windows-x86_64", "windows-aarch64", "linux-x86_64", "darwin-x86_64", "darwin-aarch64"]
@@ -431,6 +443,13 @@ jobs:
                 and ($platforms[$target].url | type == "string" and startswith("https://"))
               )
             )
-          ' "$manifest_dir/update.json"
-          cp "$manifest_dir/update.json" "$manifest_dir/latest.json"
-          gh release upload "$GITHUB_REF_NAME" "$manifest_dir/latest.json" "$manifest_dir/update.json" --clobber
+          ' "$manifest_dir/mirrored.json"
+          # Both files point at the mirror, so no client ever falls back to
+          # GitHub for an asset download.
+          cp "$manifest_dir/mirrored.json" "$manifest_dir/latest.json"
+          cp "$manifest_dir/mirrored.json" "$manifest_dir/update.json"
+          gh release upload "$GITHUB_REF_NAME" \
+            "$manifest_dir/latest.json" \
+            "$manifest_dir/update.json" \
+            --clobber
+
