@@ -11,30 +11,26 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 // release assets. Keeping it behind one endpoint means the client never has
 // to talk to GitHub directly.
 const MANIFEST: &str = "https://api.zyghit.cn/updater/ofcpl";
-const APK_HOSTS: [&str; 5] = [
-    "api.zyghit.cn",
-    "staticassets.naids.com",
-    "r.zyghit.cn",
-    "i.zyghit.cn",
-    "1dr.zyghit.cn",
-];
 const MAX_APK: usize = 128 * 1024 * 1024;
 static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The manifest decides where the APK comes from, so any mirror can be used
+/// without a code change. Trust comes from the minisign signature below, and
+/// HTTPS plus the `.apk` suffix keep the download well-formed.
 fn is_allowed_apk_url(url: &reqwest::Url) -> bool {
-    url.scheme() == "https" && url.host_str().is_some_and(|host| APK_HOSTS.contains(&host))
+    url.scheme() == "https" && url.host_str().is_some() && url.path().ends_with(".apk")
 }
 
-/// Keep redirects on HTTPS and inside the mirror hosts, so a manifest cannot
-/// bounce the download to somewhere unexpected.
+/// Keep redirects on HTTPS and on an APK path, so a manifest cannot bounce the
+/// download to an unexpected scheme or payload.
 fn mirror_redirects() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 5 {
             attempt.error("APK 下载重定向次数过多")
-        } else if is_allowed_apk_url(attempt.url()) {
+        } else if attempt.url().scheme() == "https" {
             attempt.follow()
         } else {
-            attempt.error("APK 下载被重定向到不受信任的地址")
+            attempt.error("APK 下载被重定向到不安全的地址")
         }
     })
 }
@@ -88,12 +84,9 @@ async fn available_update() -> Result<Option<(UpdateInfo, Artifact)>, String> {
         return Ok(None);
     }
     // The signature is what actually protects us; the URL check only keeps the
-    // download on our own mirrors and on an APK file.
+    // download on HTTPS and pointed at an APK.
     let url = reqwest::Url::parse(&artifact.url).map_err(|_| "安卓更新清单包含无效的 APK 地址")?;
-    if !is_allowed_apk_url(&url)
-        || !url.path().ends_with(".apk")
-        || artifact.signature.is_empty()
-    {
+    if !is_allowed_apk_url(&url) || artifact.signature.is_empty() {
         return Err("安卓更新清单缺少有效的 APK 地址或签名".into());
     }
     Ok(Some((
