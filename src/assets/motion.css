@@ -1,0 +1,129 @@
+/* Shared by the main window and the overlays Naive UI mounts under body. */
+:root {
+  --motion-out: cubic-bezier(.2, .75, .2, 1);
+  --motion-fast: 140ms;
+  --motion-enter: 210ms;
+  --motion-rise: 6px;
+}
+@media (pointer: coarse) {
+  :root { --motion-enter: 165ms; --motion-rise: 3px; }
+}
+
+.launcher-menu .n-menu-item-content::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  height: 18px;
+  width: 3px;
+  top: calc(50% - 9px);
+  background: var(--launcher-link);
+  border-radius: 3px;
+  pointer-events: none;
+  opacity: 0;
+  transform: scaleY(.25);
+}
+.launcher-menu .n-menu-item-content--selected::after {
+  opacity: 1;
+  transform: scaleY(1);
+}
+.app-page :is(.tunnel-address, .external-attr, .node-selector, .port-option):focus-visible {
+  outline: 2px solid var(--launcher-link);
+  outline-offset: 2px;
+}
+
+@keyframes cpl-fade {
+  from { opacity: .35; }
+  to { opacity: 1; }
+}
+@keyframes cpl-rise {
+  from { opacity: .4; transform: translateY(var(--motion-rise)); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes cpl-ready {
+  from { box-shadow: 0 0 0 0 rgba(34, 169, 116, .42); }
+  to { box-shadow: 0 0 0 7px rgba(34, 169, 116, 0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Swap routes immediately. Never transform the log panel's measuring ancestor. */
+  .page-scene { animation: cpl-fade var(--motion-fast) ease-out; }
+  .page-scene :is(.n-h2, .login-result, .login-panel, .tunnel-tools, .batch-bar, .external-row),
+  .page-scene .service-name > .n-icon {
+    animation: cpl-rise var(--motion-enter) var(--motion-out);
+  }
+  /* Animate a collection once, not each row on every refresh or keystroke. */
+  .page-scene :is(.node-grid, .tunnel-grid, .tunnel-table, .n-empty) {
+    animation: cpl-fade var(--motion-enter) var(--motion-out);
+  }
+  .state-label[data-state="local"]::before {
+    animation: cpl-ready 480ms ease-out;
+  }
+
+  #app, .app-shell :is(.app-header, .app-main) {
+    transition-property: background-color, border-color;
+    transition-duration: var(--motion-enter);
+  }
+  .launcher-menu .n-menu-item-content::after {
+    transition: transform var(--motion-enter) var(--motion-out), opacity var(--motion-fast);
+  }
+  .launcher-menu .n-menu-item-content::before { transition-duration: var(--motion-fast); }
+  .launcher-menu .sidebar-menu-icon,
+  .app-shell .n-button:not(.n-button--disabled):not(.n-button--loading) .n-button__content,
+  .app-shell .n-button .n-button__icon {
+    transition: transform var(--motion-fast) var(--motion-out);
+  }
+  .launcher-menu .n-menu-item-content:not(.n-menu-item-content--disabled):active .sidebar-menu-icon,
+  .app-shell .n-button:not(.n-button--disabled):not(.n-button--loading):active :is(.n-button__content, .n-button__icon) {
+    transform: scale(.94);
+  }
+  .app-page :is(.tunnel-address, .external-attr, .port-option, .n-collapse-item__header-main) {
+    transition: color var(--motion-fast), border-color var(--motion-fast), opacity var(--motion-fast);
+  }
+  .app-page :is(.node-selector, .tunnel-grid > .n-card, .external-row) {
+    transition: transform var(--motion-fast) var(--motion-out), box-shadow var(--motion-fast),
+      border-color var(--motion-fast), background-color var(--motion-enter);
+  }
+  .app-page .node-selector:not(.node-disabled):active { transform: scale(.99); }
+
+  /* Keep the existing enter/leave lifecycle and focus handling of teleported panels. */
+  .n-modal.fade-in-scale-up-transition-enter-active,
+  .n-drawer:is(.slide-in-from-left-transition-enter-active, .slide-in-from-right-transition-enter-active) {
+    transition-duration: var(--motion-enter);
+    transition-timing-function: var(--motion-out);
+  }
+  .n-modal.fade-in-scale-up-transition-leave-active,
+  .n-drawer:is(.slide-in-from-left-transition-leave-active, .slide-in-from-right-transition-leave-active),
+  :is(.n-drawer-mask, .n-modal-mask).fade-in-transition-leave-active {
+    transition-duration: var(--motion-fast);
+  }
+  .n-modal:is(.fade-in-scale-up-transition-enter-from, .fade-in-scale-up-transition-leave-to) {
+    transform: translateY(var(--motion-rise)) scale(.98);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app-page :is(.tunnel-grid > .n-card, .external-row, .node-selector:not(.node-disabled)):hover {
+    box-shadow: 0 3px 12px rgba(20, 43, 69, .09);
+  }
+  .app-page :is(.tunnel-address, button.external-attr, .n-collapse-item__header-main):hover {
+    color: var(--launcher-link);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .launcher-menu .n-menu-item-content:not(.n-menu-item-content--disabled):hover:not(:active) .sidebar-menu-icon {
+      transform: scale(1.09);
+    }
+    .app-page .node-selector:not(.node-disabled):hover:not(:active) { transform: translateY(-2px); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Also cover library effects, including dialogs and menus teleported outside #app. */
+  body *, body *::before, body *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

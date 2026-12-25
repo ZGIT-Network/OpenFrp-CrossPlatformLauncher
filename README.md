@@ -12,7 +12,7 @@ OpenFrp CPL 跨平台启动器
 
 ### Release 文件名
 
-文件名以 `OpenFrp-CPL_<版本>_` 开头，版本不带 `v`。例如 `OpenFrp-CPL_0.10.0_windows-x64-setup.exe`。下表列出前缀之后的部分。
+文件名以 `OpenFrp-CPL_<版本>_` 开头，版本不带 `v`。例如 `OpenFrp-CPL_0.10.1_windows-x64-setup.exe`。下表列出前缀之后的部分。
 
 | 平台 | 文件名后半部分 |
 | --- | --- |

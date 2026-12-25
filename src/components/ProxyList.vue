@@ -44,17 +44,18 @@ const modifying = ref(new Set<number>());
 let requestId = 0;
 let active = true;
 
+const quickStarts = computed(() => Array.from(runningTunnels.value.values()).filter(tunnel => tunnel.external));
 const external = computed(() => {
   const ids = new Set(rows.value.map(row => row.id));
-  return Array.from(runningTunnels.value.values())
-    .filter(tunnel => tunnel.external && !ids.has(tunnel.id))
+  return quickStarts.value
+    .filter(tunnel => !ids.has(tunnel.id))
     .sort((a, b) => a.startedAt - b.startedAt);
 });
 
 // Tick so 「已运行」 stays current; only while the list is visible.
 const now = ref(Date.now());
 let clockTimer: ReturnType<typeof setInterval> | undefined;
-watch(() => external.value.length, (count) => {
+watch(() => quickStarts.value.length, (count) => {
   if (clockTimer) clearInterval(clockTimer);
   clockTimer = count ? setInterval(() => { now.value = Date.now(); }, 1000) : undefined;
 }, { immediate: true });
@@ -69,9 +70,24 @@ function uptime(startedAt: number): string {
   const hours = Math.floor(minutes / 60);
   return `${hours} 小时 ${minutes % 60} 分`;
 }
+function quickUptime(id: string) {
+  const tunnel = runningTunnels.value.get(id);
+  return tunnel?.external && tunnel.startedAt ? `已运行 ${uptime(tunnel.startedAt)}` : '';
+}
+const stoppingExternal = ref(false);
 async function stopAllExternal() {
-  for (const tunnel of external.value) {
-    if (!pendingTunnels.has(tunnel.id)) await stop(tunnel.id);
+  if (stoppingExternal.value) return;
+  const version = getSessionVersion();
+  stoppingExternal.value = true;
+  try {
+    // A refresh may move a quick start into the account list while another stop is in flight.
+    for (const tunnel of external.value) {
+      if (!active || version !== getSessionVersion()) break;
+      const current = external.value.find(item => item.id === tunnel.id);
+      if (current && current.instanceId === tunnel.instanceId && !pendingTunnels.has(tunnel.id)) await stop(tunnel.id);
+    }
+  } finally {
+    stoppingExternal.value = false;
   }
 }
 const colors = { tcp: 'success', udp: 'warning', http: 'info', https: 'primary' } as const;
@@ -196,7 +212,9 @@ const addresses = computed(() => selectedRows.value.map(row => row.remote.trim()
 async function runBatch(action: 'start' | 'stop') {
   if (batch.value) return;
   // Snapshot only visible, eligible IDs. Never toggle a tunnel that changed state while waiting.
-  const targets = (action === 'start' ? startable : stoppable).value.map(row => row.id);
+  const targets = (action === 'start' ? startable : stoppable).value.map(({ id }) => ({
+    id, instance: runningTunnels.value.get(id),
+  }));
   if (!targets.length) return;
   const version = getSessionVersion();
   const owner = session.userInfo?.id;
@@ -206,7 +224,7 @@ async function runBatch(action: 'start' | 'stop') {
   let unconfirmed = 0;
   const failed: string[] = [];
   try {
-    for (const id of targets) {
+    for (const { id, instance } of targets) {
       if (batch.value.cancelled || !sameSession()) break;
       const row = rows.value.find(item => item.id === id);
       try {
@@ -220,6 +238,8 @@ async function runBatch(action: 'start' | 'stop') {
             continue;
           }
         } else {
+          const current = runningTunnels.value.get(id);
+          if (!instance || current?.instanceId !== instance.instanceId) continue;
           await stopLocal(id);
         }
         success++;
@@ -366,7 +386,7 @@ function selectAction(key: string, row: Row) {
         </div>
       </template>
       <template #header-extra>
-        <n-button size="tiny" quaternary type="error" :disabled="!external.length" @click="stopAllExternal">
+        <n-button size="tiny" quaternary type="error" :loading="stoppingExternal" :disabled="!!batch" @click="stopAllExternal">
           全部停止
         </n-button>
       </template>
@@ -388,7 +408,7 @@ function selectAction(key: string, row: Row) {
               </span>
             </div>
           </div>
-          <n-button size="small" type="error" secondary :loading="pendingTunnels.has(tunnel.id)"
+          <n-button size="small" type="error" secondary :loading="pendingTunnels.has(tunnel.id)" :disabled="stoppingExternal"
             @click="stop(tunnel.id)">
             <template #icon><n-icon><StopCircleOutline /></n-icon></template>
             停止
@@ -487,7 +507,10 @@ function selectAction(key: string, row: Row) {
                 @click="copyText(row.remote)">{{ row.remote }}</button>
               <template v-else>—</template>
             </td>
-            <td><span class="state-label" :data-state="tunnelState(row.proxy)">{{ statusLabel(row) }}</span></td>
+            <td>
+              <span class="state-label" :data-state="tunnelState(row.proxy)">{{ statusLabel(row) }}</span>
+              <div v-if="quickUptime(row.id)" class="quick-uptime">{{ quickUptime(row.id) }}</div>
+            </td>
             <td>
               <RowActions :row="row" :busy="!!batch || modifying.has(row.proxy.id)" :disabled-reason="disabledReason(row)"
                 @action="selectAction($event, row)" @toggle="toggle(row)" />
@@ -522,6 +545,7 @@ function selectAction(key: string, row: Row) {
             </dd>
           </dl>
           <template #footer>
+            <div v-if="quickUptime(row.id)" class="quick-uptime">{{ quickUptime(row.id) }}</div>
             <n-space justify="space-between" align="center" :size="8">
               <span class="state-label" :data-state="tunnelState(row.proxy)">{{ statusLabel(row) }}</span>
               <RowActions :row="row" :busy="!!batch || modifying.has(row.proxy.id)" :disabled-reason="disabledReason(row)"
@@ -575,6 +599,7 @@ function selectAction(key: string, row: Row) {
 .tunnel-table .state-col { width: 120px; }
 .tunnel-table .chosen td { background-color: var(--launcher-selection); }
 .tunnel-table .tunnel-address { color: var(--launcher-link); }
+.quick-uptime { font-size: 12px; opacity: .75; font-variant-numeric: tabular-nums; }
 .state-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .state-label::before { content: ''; width: 7px; height: 7px; background: #9299a1; border-radius: 50%; }
 .state-label[data-state="local"]::before { background: #22a974; }

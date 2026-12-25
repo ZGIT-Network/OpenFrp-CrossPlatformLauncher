@@ -1066,11 +1066,19 @@ fn terminate_child(child: &mut Child) -> io::Result<()> {
 }
 
 #[cfg(any(desktop, target_os = "android"))]
-fn stop_managed_tunnel<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Result<(), String> {
+fn stop_managed_tunnel<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    id: &str,
+    expected_instance: Option<&str>,
+) -> Result<(), String> {
     let stopped = {
         let processes = app.state::<FrpcProcesses>();
         let mut map = processes.0.lock().map_err(|e| e.to_string())?;
         if let Some(info) = map.get_mut(id) {
+            // A queued stop must not terminate a replacement process for the same tunnel.
+            if expected_instance.is_some_and(|expected| expected != info.instance_id) {
+                return Err(format!("隧道 #{id} 已重新启动，请刷新后重试"));
+            }
             terminate_child(&mut info.child).map_err(|e| format!("终止隧道 {id} 失败: {e}"))?;
         }
         let stopped = map.remove(id);
@@ -1095,8 +1103,9 @@ fn stop_managed_tunnel<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Resul
 async fn stop_frpc_instance<R: Runtime>(
     app: tauri::AppHandle<R>,
     id: String,
+    instance_id: Option<String>,
 ) -> Result<(), String> {
-    stop_managed_tunnel(&app, &id)
+    stop_managed_tunnel(&app, &id, instance_id.as_deref())
 }
 
 #[cfg(desktop)]
@@ -1224,6 +1233,7 @@ fn check_frpc_status(processes: State<'_, FrpcProcesses>, id: String) -> Result<
 #[serde(rename_all = "camelCase")]
 struct RunningTunnel {
     id: String,
+    instance_id: String,
     external: bool,
     name: String,
     remote: String,
@@ -1239,6 +1249,7 @@ fn list_frpc_instances(processes: State<'_, FrpcProcesses>) -> Result<Vec<Runnin
         if info.child.try_wait().map_err(|e| e.to_string())?.is_none() {
             running.push(RunningTunnel {
                 id: id.clone(),
+                instance_id: info.instance_id.clone(),
                 external: info.external,
                 name: info.name.clone(),
                 remote: info.remote.clone(),
@@ -1468,7 +1479,7 @@ fn create_tray_menu(app: &tauri::App) -> Result<TrayIcon, Box<dyn std::error::Er
                     let id = eid.trim_start_matches("stop_").to_string();
                     let app = app.clone();
                     tauri::async_runtime::spawn_blocking(move || {
-                        if let Err(error) = stop_managed_tunnel(&app, &id) {
+                        if let Err(error) = stop_managed_tunnel(&app, &id, None) {
                             let _ = app.emit_to("main", "tray-error", error);
                         }
                     });

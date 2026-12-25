@@ -6,6 +6,7 @@ import { globalLogService } from '@/services/logService';
 
 interface RunningTunnel {
   id: string;
+  instanceId: string;
   external: boolean;
   name: string;
   remote: string;
@@ -131,7 +132,8 @@ export async function stopManagedTunnel(id: string) {
   if (pendingTunnels.has(id)) return;
   pendingTunnels.add(id);
   try {
-    await invoke('stop_frpc_instance', { id });
+    const instanceId = runningTunnels.value.get(id)?.instanceId;
+    await invoke('stop_frpc_instance', { id, instanceId });
     tunnelInstances.delete(id);
     forgetTunnels([id]);
     globalLogService.appendSystemLog(`已停止隧道 #${id}`);

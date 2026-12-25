@@ -33,7 +33,7 @@ const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base'
 function makeRow(proxy: Struct.UserProxy) {
   const id = String(proxy.id);
   const local = hostAndPort(proxy.localIp, proxy.localPort);
-  const remote = proxyRemoteAddress(proxy);
+  const remote = proxyRemoteAddress(proxy) || runningTunnels.value.get(id)?.remote || '';
   const node = nodePlainText(proxy.friendlyNode) || proxy.nodeHostname || '—';
   const protocol = proxy.proxyType.toLowerCase();
   const keywords = [id, proxy.proxyName, local, remote, proxy.remotePort, protocol, node, proxy.nid, proxy.nodeHostname]

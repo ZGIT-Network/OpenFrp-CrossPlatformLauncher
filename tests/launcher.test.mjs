@@ -11,10 +11,11 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart, failStart }) {
+function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart, failStart, quickLinks = [], quickEnabled = true }) {
   const calls = window.calls = [];
   const logins = window.logins = {};
   const started = window.started = [];
+  const instances = new Map();
   let requests = 0;
   if (signedIn) {
     localStorage.setItem('authorization', 'fixture');
@@ -35,20 +36,30 @@ function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart
       case 'argo_wait_authorization': return new Promise(resolve => { logins[args.requestUuid] = resolve; });
       case 'take_autostart_restore': return boot;
       case 'check_auto_start': case 'check_frpc': return true;
-      case 'get_cpl_version': return '0.10.0';
+      case 'get_cpl_version': return '0.10.1';
       case 'get_frpc_file': return { installed: true, filename: 'fixture' };
       case 'get_frpc_cli_version': return 'fixture';
-      case 'take_startup_links': return [];
-      case 'list_frpc_instances': return started.map(id => ({ id, external: false }));
+      case 'take_startup_links': return quickLinks;
+      case 'get_quick_start_enabled': return quickEnabled;
+      case 'list_frpc_instances': return started.map(id => instances.get(id));
       case 'stop_frpc_instance':
         if (!started.includes(args.id)) throw new Error('Not running');
+        if (window.restartedId === args.id) {
+          instances.set(args.id, { ...instances.get(args.id), instanceId: 'replacement', external: true });
+        }
+        if (instances.get(args.id).instanceId !== args.instanceId) throw new Error('Instance changed');
         started.splice(started.indexOf(args.id), 1);
+        instances.delete(args.id);
         return;
       case 'check_frpc_status': return started.includes(args.id);
       case 'start_frpc_instance':
         if (args.id === failStart) throw new Error('fixture start error');
         if (args.id === holdStart) await new Promise(resolve => { window.resumeStart = resolve; });
         started.push(args.id);
+        instances.set(args.id, {
+          id: args.id, instanceId: args.instanceId, name: args.name, remote: args.remote, external: args.external,
+          startedAt: Math.floor(Date.now() / 1000) - 95,
+        });
         await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
           event: 'frpc-instance-log', payload: { ...args, message: 'start proxy success' },
         });
@@ -292,4 +303,101 @@ test('leaving tunnel management cancels remaining starts and keeps single-level 
   await page.waitForFunction(() => calls.filter(([cmd]) => cmd === 'check_frpc_status').length >= 2);
   await page.locator('.tunnel-page').waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => started), ['7']);
+});
+
+const quickLink = id => `openfrp://start_proxy?proxy=${id}&name=link${id}&remote=host${id}.example:9000&user=fixture`;
+
+test('quick links work while signed out, including repeat links, copy, uptime and stop', async t => {
+  const page = await launcher(t, { boot: false, signedIn: false, route: 'proxylist', quickLinks: [quickLink(71)] });
+  await page.getByText('登录后可管理账户下的隧道').waitFor();
+  const external = page.locator('.external-row');
+  await external.getByText('link71').waitFor();
+  assert.match(await external.innerText(), /已运行 1 分/);
+  await page.evaluate(async link => {
+    document.execCommand = cmd => { if (cmd === 'copy') window.copied = String(getSelection()); return true; };
+    await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'deep-link://new-url', payload: [link] });
+  }, quickLink(71));
+  await page.getByText('隧道 #71 已在运行').waitFor();
+  assert.deepEqual(await page.evaluate(() => started), ['71']);
+  assert.equal(await page.evaluate(() => localStorage.getItem('tunnelStates')), null);
+  await external.getByTitle('复制远程地址').click();
+  assert.equal(await page.evaluate(() => window.copied), 'host71.example:9000');
+  await external.getByRole('button', { name: '停止', exact: true }).click();
+  await external.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => started), []);
+});
+
+test('account quick links merge once and external quick links stay outside account batches', async t => {
+  const page = await tunnels(t, { quickLinks: [quickLink(10), quickLink(71), quickLink(72)] });
+  const external = page.locator('.external-row');
+  await external.nth(1).waitFor();
+  await page.locator('.tunnel-grid').getByText('快速启动', { exact: true }).waitFor();
+  assert.equal(await external.count(), 2);
+  assert.equal(await page.locator('.tunnel-grid .quick-uptime').count(), 1);
+  assert.equal(await page.evaluate(() => '10' in JSON.parse(localStorage.tunnelStates)), false);
+  await page.waitForFunction(() => document.querySelectorAll('.n-notification .n-base-close').length === 3);
+  await page.locator('.n-notification .n-base-close').evaluateAll(buttons => buttons.forEach(button => button.click()));
+  await page.getByLabel('表格视图').click();
+  const matched = page.locator('.tunnel-table tr').filter({ hasText: 'test10' });
+  assert.match(await matched.innerText(), /快速启动/);
+  assert.match(await matched.innerText(), /已运行 1 分/);
+  await page.getByLabel('搜索隧道').fill('test7');
+  assert.equal(await external.count(), 2);
+  await page.getByText('批量操作').click();
+  await page.getByText(/全选当前结果/).click();
+  await page.getByText('启动 (1)').click();
+  await page.getByText('已启动 1 条').waitFor();
+  await page.getByText(/全选当前结果/).click();
+  await page.getByText('停止 (1)').click();
+  await page.getByText('已停止 1 条').waitFor();
+  assert.deepEqual(await page.evaluate(() => [...started].sort()), ['10', '71', '72']);
+  await page.locator('.external-card').getByText('全部停止').click();
+  await page.locator('.external-card').waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => started), ['10']);
+  await page.getByLabel('搜索隧道').clear();
+  await matched.locator('[aria-label="启动或停止隧道 test10"]').click();
+  await page.getByText('隧道 #10 已停止').waitFor();
+  assert.deepEqual(await page.evaluate(() => started), []);
+});
+
+test('disabling quick start still blocks valid links', async t => {
+  const page = await tunnels(t, { quickEnabled: false, quickLinks: [quickLink(101)] });
+  await page.waitForFunction(() => calls.some(([cmd]) => cmd === 'get_quick_start_enabled'));
+  assert.deepEqual(await page.evaluate(() => started), []);
+  assert.equal(await page.locator('.external-card').count(), 0);
+});
+
+test('reduced motion keeps navigation, theme changes, and dialogs usable', async t => {
+  const page = await tunnels(t);
+  const scene = page.locator('.page-scene');
+  assert.equal(await scene.evaluate(el => getComputedStyle(el).animationName), 'cpl-fade');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await scene.evaluate(el => getComputedStyle(el).animationName), 'none');
+  await page.getByLabel('切换到深色主题').click();
+  await page.getByLabel('切换到浅色主题').waitFor();
+  await page.getByLabel('隧道操作 test7').click();
+  await page.getByText('详情', { exact: true }).click();
+  await page.locator('.n-dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.n-dialog').waitFor({ state: 'detached' });
+  for (const [label, path] of [['日志','frpc'], ['设置','settings'], ['关于','info'], ['隧道管理','proxylist']]) {
+    await page.locator('.launcher-menu').getByText(label, { exact: true }).click();
+    await page.waitForURL('**/#/' + path);
+    assert.equal(await scene.count(), 1);
+  }
+  await page.locator('.tunnel-grid').waitFor();
+});
+
+test('a queued stop cannot kill a replacement quick-start process with the same tunnel ID', async t => {
+  const page = await tunnels(t);
+  await page.getByText('批量操作').click();
+  await page.getByText(/全选当前结果/).click();
+  await page.getByText('启动 (2)').click();
+  await page.getByText('已启动 2 条').waitFor();
+  await page.evaluate(() => { window.restartedId = '10'; });
+  await page.getByText(/全选当前结果/).click();
+  await page.getByText('停止 (2)').click();
+  await page.getByText(/失败 1 条（#10/).waitFor();
+  await page.locator('.tunnel-grid').getByText('快速启动', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => started), ['10']);
 });

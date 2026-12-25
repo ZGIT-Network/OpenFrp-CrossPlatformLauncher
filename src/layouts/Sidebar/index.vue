@@ -58,7 +58,7 @@ async function handleMenuSelect(key: string) {
     @collapse="emit('update:collapsed', true)"
     @expand="emit('update:collapsed', false)"
   >
-    <n-menu
+    <n-menu class="launcher-menu"
       :collapsed="collapsed" :collapsed-width="64" :collapsed-icon-size="22"
       :class="{ 'drawer-menu': drawer }" :options="menuOptions" :value="typeof route.name === 'string' ? route.name : null"
       @update:value="handleMenuSelect"

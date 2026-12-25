@@ -169,11 +169,9 @@ onUnmounted(() => {
                 <main ref="pageScroll" class="app-page-scroll">
                   <div class="app-page">
                     <router-view v-slot="{ Component, route: currentRoute }">
-                      <Transition name="page-switch" mode="out-in">
-                        <div v-if="Component" :key="currentRoute.path">
-                          <component :is="Component" />
-                        </div>
-                      </Transition>
+                      <div v-if="Component" :key="currentRoute.path" class="page-scene">
+                        <component :is="Component" />
+                      </div>
                     </router-view>
                   </div>
                   <n-text v-if="currentVersion" tag="footer" depth="3" class="app-version">
@@ -266,12 +264,6 @@ html.actual-dark {
 .app-page h2:first-child {
   margin-top: 0;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .page-switch-enter-active { transition: opacity 160ms ease-out, transform 160ms ease-out; }
-  .page-switch-leave-active { transition: opacity 90ms ease-in; }
-  .page-switch-enter-from { opacity: 0; transform: translateY(4px); }
-  .page-switch-leave-to { opacity: 0; }
-}
 .app-version {
   align-self: flex-end;
   text-align: right;
@@ -328,3 +320,5 @@ a:hover { color: #529bdb; }
   }
 }
 </style>
+
+<style src="./assets/motion.css"></style>
