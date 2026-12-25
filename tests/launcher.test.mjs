@@ -11,7 +11,7 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-function setup({ boot, signedIn, enabled, owner, offline, invalidLink }) {
+function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart, failStart }) {
   const calls = window.calls = [];
   const logins = window.logins = {};
   const started = window.started = [];
@@ -38,23 +38,31 @@ function setup({ boot, signedIn, enabled, owner, offline, invalidLink }) {
       case 'get_cpl_version': return '0.10.0';
       case 'get_frpc_file': return { installed: true, filename: 'fixture' };
       case 'get_frpc_cli_version': return 'fixture';
-      case 'take_startup_links': case 'list_frpc_instances': return [];
+      case 'take_startup_links': return [];
+      case 'list_frpc_instances': return started.map(id => ({ id, external: false }));
+      case 'stop_frpc_instance':
+        if (!started.includes(args.id)) throw new Error('Not running');
+        started.splice(started.indexOf(args.id), 1);
+        return;
       case 'check_frpc_status': return started.includes(args.id);
       case 'start_frpc_instance':
+        if (args.id === failStart) throw new Error('fixture start error');
+        if (args.id === holdStart) await new Promise(resolve => { window.resumeStart = resolve; });
         started.push(args.id);
         await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
           event: 'frpc-instance-log', payload: { ...args, message: 'start proxy success' },
         });
         return;
       case 'proxy_api': {
+        if (window.expireSession) return { headers: {}, status: 401, data: { flag: false, msg: '登录失效' } };
         if (args.url === offline) {
           offline = null;
           throw new Error('offline');
         }
         const list = [7, 8, 9, 10].map(id => ({
           id, status: id !== 8, online: id === 9, proxyName: 'test' + id,
-          proxyType: 'tcp', localIp: '127.0.0.1', localPort: 3000, remotePort: 80,
-          connectAddress: 'test.example', nodeName: 'test',
+          proxyType: id === 10 ? 'udp' : 'tcp', localIp: '127.0.0.1', localPort: 3000 + id, remotePort: 80,
+          connectAddress: 'test' + id + '.example', nid: 500 + id, friendlyNode: id === 10 ? '杭州移动' : '上海电信',
         }));
         const user = { id: 42, token: 'fixture', username: 'Test', traffic: 20, used: 1, proxies: 4 };
         const data = args.url === 'getUserInfo' ? user : { list, total: list.length };
@@ -84,7 +92,7 @@ async function launcher(t, options) {
   await page.addInitScript({
     content: `(function(exports) { ${mocks} })(window.mocks = {}); (${setup})(${JSON.stringify(settings)});`,
   });
-  await page.goto('https://launcher.test/#/settings');
+  await page.goto('https://launcher.test/#/' + (options.route || 'settings'));
   return page;
 }
 
@@ -153,4 +161,135 @@ test('disabling restore during backoff cancels the pending retry', async t => {
   await page.waitForTimeout(3300);
   assert.equal(await page.evaluate(() => calls.filter(([, args]) => args.url === 'getUserProxies').length), 1);
   assert.deepEqual(await page.evaluate(() => started), []);
+});
+
+async function tunnels(t, options = {}) {
+  const page = await launcher(t, { boot: false, route: 'proxylist', ...options });
+  await page.locator('.tunnel-grid .n-card').first().waitFor();
+  return page;
+}
+
+test('tunnel search, sort, filters and remembered table view share the same results', async t => {
+  const page = await tunnels(t);
+  const search = page.getByLabel('搜索隧道');
+  const cards = page.locator('.tunnel-grid .n-card');
+  for (const term of ['杭州', '510', 'uDp', '3010', 'test10.example:80']) {
+    await search.fill(term);
+    assert.equal(await cards.count(), 1);
+    assert.match(await cards.first().innerText(), /test10/);
+  }
+  await search.fill('');
+  await page.getByLabel('切换降序').click();
+  assert.match(await cards.first().innerText(), /test10/);
+  await page.getByLabel('表格视图').click();
+  const rows = page.locator('.tunnel-table tbody tr');
+  assert.match(await rows.first().innerText(), /test10/);
+  await page.locator('.state-filter').click();
+  await page.locator('.n-base-select-option').getByText('其他设备在线').click();
+  assert.equal(await rows.count(), 1);
+  assert.match(await rows.first().innerText(), /test9/);
+  await page.locator('.protocol-filter').click();
+  await page.locator('.n-base-select-option').getByText('UDP').click();
+  await page.getByText('清除筛选').click();
+  assert.equal(await rows.count(), 4);
+  await page.setViewportSize({ width: 800, height: 650 });
+  await cards.first().waitFor();
+  await page.setViewportSize({ width: 1205, height: 650 });
+  await rows.first().waitFor();
+  await page.reload();
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 4);
+});
+
+test('batch operations prune hidden selections and never start disabled or remote tunnels', async t => {
+  const page = await tunnels(t);
+  await page.getByText('批量操作').click();
+  await page.getByText(/全选当前结果/).click();
+  await page.getByLabel('搜索隧道').fill('上海');
+  await page.getByLabel('搜索隧道').fill('');
+  await page.getByLabel('表格视图').click();
+  assert.equal(await page.locator('tr.chosen').count(), 3);
+  await page.evaluate(() => {
+    document.execCommand = cmd => { if (cmd === 'copy') window.copied = String(getSelection()); return true; };
+  });
+  await page.getByText('复制地址', { exact: true }).click();
+  assert.equal(await page.evaluate(() => window.copied), 'test7.example:80\ntest8.example:80\ntest9.example:80');
+  await page.getByText('启动 (1)').click();
+  await page.getByText('已启动 1 条').waitFor();
+  assert.deepEqual(await page.evaluate(() => started), ['7']);
+  await page.getByText(/全选当前结果/).click();
+  await page.getByText('停止 (1)').click();
+  await page.getByText('已停止 1 条').waitFor();
+  assert.deepEqual(await page.evaluate(() => calls.filter(([cmd]) => cmd === 'stop_frpc_instance').map(([, args]) => args.id)), ['7']);
+  assert.deepEqual(await page.evaluate(() => started), []);
+});
+
+test('batch cancellation finishes only the current tunnel', async t => {
+  const page = await tunnels(t, { holdStart: '7' });
+  await page.getByText('批量操作').click();
+  await page.getByText(/全选当前结果/).click();
+  await page.getByText('启动 (2)').click();
+  await page.waitForFunction(() => !!window.resumeStart);
+  await page.getByText('取消剩余操作').click();
+  await page.evaluate(() => window.resumeStart());
+  await page.getByText(/已启动 1 条，跳过 1 条/).waitFor();
+  assert.deepEqual(await page.evaluate(() => started), ['7']);
+});
+
+test('Android uses cards and reports partial batch failures without losing later starts', async t => {
+  const page = await tunnels(t, { android: true, failStart: '7' });
+  await page.getByText('批量操作').click();
+  for (const width of [320, 390, 900]) {
+    await page.setViewportSize({ width, height: 700 });
+    assert.equal(await page.getByLabel('表格视图').count(), 0);
+    assert.equal(await page.locator('.app-page-scroll').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  }
+  await page.getByText(/全选当前结果/).click();
+  await page.getByText('启动 (2)').click();
+  await page.getByText(/失败 1 条（#7/).waitFor();
+  assert.deepEqual(await page.evaluate(() => started), ['10']);
+});
+
+test('an expired session cancels outstanding batch items and clears selections', async t => {
+  const page = await tunnels(t, { holdStart: '7' });
+  await page.getByText('批量操作').click();
+  await page.getByText(/全选当前结果/).click();
+  await page.getByText('启动 (2)').click();
+  await page.waitForFunction(() => !!window.resumeStart);
+  await page.evaluate(() => { window.expireSession = true; });
+  await page.getByLabel('刷新隧道列表').click();
+  await page.getByText('登录后可管理账户下的隧道').waitFor();
+  await page.evaluate(() => window.resumeStart());
+  await page.waitForFunction(() => calls.filter(([cmd]) => cmd === 'check_frpc_status').length >= 2);
+  assert.deepEqual(await page.evaluate(() => started), ['7']);
+  assert.equal(await page.locator('.batch-bar').count(), 0);
+});
+
+test('single switches and row menus work in both tunnel views', async t => {
+  const page = await tunnels(t);
+  await page.locator('[aria-label="启动或停止隧道 test7"]').click();
+  await page.getByText('本机运行中', { exact: true }).waitFor();
+  await page.locator('.n-notification .n-base-close').click();
+  await page.getByLabel('表格视图').click();
+  await page.getByLabel('隧道操作 test7').click();
+  await page.getByText('获取配置', { exact: true }).waitFor();
+  await page.locator('.tunnel-heading h2').click();
+  await page.locator('[aria-label="启动或停止隧道 test7"]').click();
+  await page.getByText('隧道 #7 已停止').waitFor();
+  assert.deepEqual(await page.evaluate(() => started), []);
+});
+
+test('leaving tunnel management cancels remaining starts and keeps single-level navigation', async t => {
+  const page = await tunnels(t, { android: true, holdStart: '7' });
+  await page.getByText('批量操作').click();
+  await page.getByText(/全选当前结果/).click();
+  await page.getByText('启动 (2)').click();
+  await page.waitForFunction(() => !!window.resumeStart);
+  await page.getByLabel('打开导航').click();
+  await page.locator('.drawer-menu').getByText('日志', { exact: true }).click();
+  await page.waitForURL('**/#/frpc');
+  await page.evaluate(() => window.resumeStart());
+  await page.waitForFunction(() => calls.filter(([cmd]) => cmd === 'check_frpc_status').length >= 2);
+  await page.locator('.tunnel-page').waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => started), ['7']);
 });

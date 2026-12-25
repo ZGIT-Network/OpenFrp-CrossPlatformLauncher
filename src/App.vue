@@ -90,7 +90,13 @@ const themeOverrides = computed<GlobalThemeOverrides>(() => {
       headerBorderColor: dark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.18)',
       siderBorderColor: dark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.18)',
     },
-    Menu: { itemColorHover: dark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.09)' },
+    Menu: {
+      borderRadius: '6px',
+      itemColorHover: dark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(0, 0, 0, 0.05)',
+      itemColorActive: 'var(--launcher-selection)',
+      itemColorActiveCollapsed: 'var(--launcher-selection)',
+      itemColorActiveHover: dark ? 'rgba(114, 160, 201, 0.24)' : 'rgba(57, 116, 167, 0.17)',
+    },
   };
 });
 
@@ -152,6 +158,7 @@ onUnmounted(() => {
                 <Header :compact="compact" :navigation-open="navigationOpen" @open-navigation="navigationOpen = true" />
               </n-layout-header>
               <n-drawer v-if="compact" v-model:show="navigationOpen" placement="left"
+                :theme-overrides="{ borderRadius: '6px', headerBorderBottom: 'none' }"
                 width="min(280px, calc(100vw - 48px))" class="app-navigation-drawer" aria-label="导航">
                 <n-drawer-content title="导航" closable :native-scrollbar="true" body-content-style="padding: 0 0 12px;">
                   <Sidebar drawer :collapsed="false" @navigate="navigationOpen = false" />
