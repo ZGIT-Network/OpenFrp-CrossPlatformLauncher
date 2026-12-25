@@ -4,7 +4,26 @@ OpenFrp CPL 跨平台启动器
 
 使用 rust + tauri2 + typescript 开发。
 
-已配置 Github Action ，代码在 push 后会自动构建可执行文件。
+## CI 与发布
+
+- 推送到 `main` 或提交 PR 时，CI 检查项目版本、发布文件、前端构建、浏览器回归测试和 Rust 测试，并构建 Android ARM64 调试包。
+- 推送到 `stable` 或在分支上手动运行 Release 时，构建所有平台的预览包，仅上传到 Actions。预览构建不使用正式签名，不生成自动更新清单。
+- 推送 `v<版本>` 标签，或在该标签上重新运行 Release 时，版本必须与 `package.json`、`src-tauri/Cargo.toml` 和 `src-tauri/tauri.conf.json` 一致，且 `CHANGELOG.md` 里必须有对应的版本说明。全部检查、构建和签名校验通过后，统一创建或更新 GitHub Release 草稿。核对文件后再手动发布。流程会拒绝覆盖已发布版本。
+
+### Release 文件名
+
+文件名以 `OpenFrp-CPL_<版本>_` 开头，版本不带 `v`。例如 `OpenFrp-CPL_0.10.0_windows-x64-setup.exe`。下表列出前缀之后的部分。
+
+| 平台 | 文件名后半部分 |
+| --- | --- |
+| Windows x64 和 ARM64 | `windows-<架构>-setup.exe`、`windows-<架构>.msi`、`windows-<架构>-portable.exe`，架构为 `x64` 或 `arm64` |
+| Linux x64 | `linux-x64.AppImage`、`linux-x64.deb`、`linux-x64.rpm` |
+| macOS 通用版 | `macos-universal.dmg`（安装包）、`macos-universal.app.tar.gz`（自动更新） |
+| Android ARM64 | `android-arm64.apk`，调试包为 `android-arm64-debug.apk` |
+
+自动更新包保留同名 `.sig`。发布任务用启动器内置公钥验证签名，生成相同的 `latest.json`、`update.json` 和单独的校验文件 `SHA256SUMS`，上传后核对 GitHub 返回的摘要。镜像需保留文件名和 `v<版本>/` 目录。默认镜像根地址为 `https://staticassets.naids.com/ofcpl`，可通过仓库变量 `OFCPL_MIRROR_BASE` 指定 HTTPS 地址。
+
+在仓库根目录用 Python 3.11 或以上执行 `python scripts/release.py check` 和 `python -m unittest discover -s tests -p 'test_*.py'`，可在本地检查版本和打包逻辑。
 
 ## 开机自启动与隧道恢复
 
