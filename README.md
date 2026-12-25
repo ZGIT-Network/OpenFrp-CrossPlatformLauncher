@@ -10,6 +10,8 @@ OpenFrp CPL 跨平台启动器
 - 推送到 `stable` 或在分支上手动运行 Release 时，构建所有平台的预览包，仅上传到 Actions。预览构建不使用正式签名，不生成自动更新清单。
 - 推送 `v<版本>` 标签，或在该标签上重新运行 Release 时，版本必须与 `package.json`、`src-tauri/Cargo.toml` 和 `src-tauri/tauri.conf.json` 一致，且 `CHANGELOG.md` 里必须有对应的版本说明。全部检查、构建和签名校验通过后，统一创建或更新 GitHub Release 草稿。核对文件后再手动发布。流程会拒绝覆盖已发布版本。
 
+如果 Release 只有一项任务因 GitHub 托管运行器分配失败而未启动，`Retry Release runner` 会自动重试该任务和依赖它的后续任务。每次运行最多尝试 3 次（含首次和手动重试）。主动取消、编译、测试或签名失败不会触发重试。对已有失败记录，可在 `main` 上手动运行此工作流，填写原 Release 的运行 ID，同样受上述条件限制。
+
 ### Release 文件名
 
 文件名以 `OpenFrp-CPL_<版本>_` 开头，版本不带 `v`。例如 `OpenFrp-CPL_0.10.1_windows-x64-setup.exe`。下表列出前缀之后的部分。

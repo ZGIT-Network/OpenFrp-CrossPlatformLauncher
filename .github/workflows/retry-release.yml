@@ -1,0 +1,47 @@
+name: Retry Release runner
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  # Also handle a run that failed before this workflow was installed.
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Failed Release run ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+
+concurrency:
+  group: retry-release-${{ github.event.workflow_run.id || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.run_attempt < 3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Use only the controller from the default branch, never the failed run's code.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/retry_release.py
+          sparse-checkout-cone-mode: false
+      - name: Retry a job that never acquired a hosted runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 -B scripts/retry_release.py
