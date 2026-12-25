@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { ref, computed, inject, h, onMounted, onUnmounted, watch } from 'vue';
+import { ref, computed, inject, h, onMounted, onUnmounted } from 'vue';
 import type { Ref } from 'vue';
 import { NButton, useDialog, useMessage, useNotification } from 'naive-ui';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -11,7 +11,8 @@ import { Remove, Expand, Contract, Close, Refresh, Moon, Sunny, MenuOutline } fr
 import copy from 'copy-to-clipboard';
 import frpApiGetUserProxies from '@/requests/frpApi/frpApiGetUserProxies';
 import { useSessionStore } from '@/stores/session';
-import { errorMessage } from '@/utils/apiClient';
+import { canRestore, retryStartupRead } from '@/services/startupRestore';
+import { errorMessage, getSessionVersion } from '@/utils/apiClient';
 import { useAppUpdates } from '@/services/appUpdates';
 import type { UpdateInfo } from '@/services/appUpdates';
 import { globalLogService } from '@/services/logService';
@@ -55,39 +56,49 @@ function copyAddress(address: string) {
   else message.success('链接地址已复制到剪贴板');
 }
 
-const restoreAtStartup = ref(false);
-watch([restoreAtStartup, () => session.userInfo], async ([restore, account]) => {
-  if (!restore || !account?.token) return;
-  restoreAtStartup.value = false;
-  const ids = getSavedTunnelIds(account.id);
-  if (!ids.length) return;
-  try {
-    if (!await invoke<boolean>('check_frpc')) return;
+async function restoreAtStartup() {
+  const version = getSessionVersion();
+  const current = () => !disposed && session.signedIn && version === getSessionVersion();
+  if (!await invoke<boolean>('take_autostart_restore') || !current()) return;
+  if (!isAndroid && localStorage.getItem('autoRestoreTunnels') === 'false') return;
+  if (!await invoke<boolean>('check_frpc')) return;
+
+  // 开机时网络可能尚未就绪。只重试读取操作，绝不重试进程启动。
+  const account = await retryStartupRead(async () => {
+    if (!session.userInfo) await session.refreshProfile();
+    if (!session.userInfo?.token) throw new Error(session.profileError || '无法获取账户信息');
+    return session.userInfo;
+  }, current);
+  if (!account || !getSavedTunnelIds(account.id).length) return;
+  const sameAccount = () => current() && session.userInfo?.id === account.id;
+  const proxies = await retryStartupRead(async () => {
     const response = await frpApiGetUserProxies();
     if (!response.flag) throw new Error(response.msg);
-    if (session.userInfo?.id !== account.id) return;
+    if (!Array.isArray(response.data?.list)) throw new Error('隧道列表格式异常');
+    return response.data.list;
+  }, sameAccount);
+  if (!proxies) return;
 
-    const selected = response.data.list.filter(proxy =>
-      ids.includes(String(proxy.id)) && proxy.status === true && proxy.online === false
-    );
-    if (!selected.length) return;
-    await router.push('/proxylist');
-    message.info('正在恢复上次运行的隧道');
-    for (const proxy of selected) {
-      if (session.userInfo?.id !== account.id) break;
-      try {
-        await startManagedTunnel({
-          id: String(proxy.id), token: session.userInfo.token, name: proxy.proxyName,
-          remote: proxyRemoteAddress(proxy), external: false,
-        });
-      } catch (error) {
-        message.error(`恢复隧道 #${proxy.id} 失败：${errorMessage(error)}`);
-      }
+  const ids = getSavedTunnelIds(account.id);
+  const selected = proxies.filter(proxy => canRestore(proxy, ids));
+  if (!selected.length) return;
+  await router.push('/proxylist');
+  if (!sameAccount()) return;
+  message.info('正在恢复上次运行的隧道');
+  for (const proxy of selected) {
+    if (!sameAccount() || !session.userInfo?.token) break;
+    const id = String(proxy.id);
+    if (pendingTunnels.has(id) || !canRestore(proxy, getSavedTunnelIds(account.id))) continue;
+    try {
+      await startManagedTunnel({
+        id, token: session.userInfo.token, name: proxy.proxyName,
+        remote: proxyRemoteAddress(proxy), external: false,
+      });
+    } catch (error) {
+      message.error(`恢复隧道 #${proxy.id} 失败：${errorMessage(error)}`);
     }
-  } catch (error) {
-    message.error(`恢复隧道失败：${errorMessage(error)}`);
   }
-});
+}
 
 const handledLoginCodes = new Set<string>();
 async function handleDeepLink(value: string) {
@@ -196,6 +207,7 @@ function handleClose(window: NonNullable<typeof appWindow>) {
 
 onMounted(() => {
   void checkForUpdates();
+  void restoreAtStartup().catch(error => message.error(`恢复隧道失败：${errorMessage(error)}`));
   const window = appWindow;
   if (!window) return;
   void window.isMaximized().then(value => { isMaximized.value = value; }).catch(console.error);
@@ -216,9 +228,6 @@ onMounted(() => {
     .then(() => invoke<string[]>('take_startup_links'))
     .then(urls => urls.forEach(url => void handleDeepLink(url))).catch(console.error);
 
-  void invoke<boolean>('take_autostart_restore').then(value => {
-    restoreAtStartup.value = value && session.signedIn && localStorage.getItem('autoRestoreTunnels') !== 'false';
-  }).catch(console.error);
   void invoke<boolean>('check_frpc').then(installed => {
     if (installed) return;
     const notice = notification.warning({

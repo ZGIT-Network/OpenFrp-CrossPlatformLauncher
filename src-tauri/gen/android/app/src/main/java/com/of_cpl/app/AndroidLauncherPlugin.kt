@@ -25,6 +25,23 @@ class TunnelForegroundArgs {
 @TauriPlugin
 class AndroidLauncherPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
+    fun bootEnabled(invoke: Invoke) = invoke.resolveObject(BootRestore.enabled(activity))
+
+    @Command
+    fun configureBoot(invoke: Invoke) {
+        if (BootRestore.configure(activity, invoke.getArgs().getBoolean("enable"))) {
+            invoke.resolve()
+        } else {
+            invoke.reject("无法读取设备启动次数")
+        }
+    }
+
+    @Command
+    fun takeBootRestore(invoke: Invoke) = activity.runOnUiThread {
+        invoke.resolveObject(BootRestore.take(activity))
+    }
+
+    @Command
     fun executable(invoke: Invoke) {
         invoke.resolve(JSObject().put("path", File(activity.applicationInfo.nativeLibraryDir, "libofcpl_frpc.so").path))
     }

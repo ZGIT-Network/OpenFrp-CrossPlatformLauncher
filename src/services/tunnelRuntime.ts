@@ -42,7 +42,7 @@ export async function refreshRunningTunnels() {
 function readStates(): Record<string, string> {
   try {
     const value: unknown = JSON.parse(localStorage.getItem('tunnelStates') || '{}');
-    if (value && typeof value === 'object') {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
       return Object.fromEntries(Object.entries(value).filter(([id, status]) => /^\d+$/.test(id) && status === 'running'));
     }
   } catch { /* 兼容损坏的旧设置 */ }

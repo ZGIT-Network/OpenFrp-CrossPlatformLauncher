@@ -156,8 +156,10 @@ async function toggle(row: Row) {
     const result = await startManagedTunnel({
       id: row.id, token: account.token, remote: row.remote, name: row.proxy.proxyName, external: false,
     });
-    if (result === 'ready' && session.userInfo?.id === account.id) {
+    if (result !== 'already-running' && session.userInfo?.id === account.id) {
       rememberTunnel(account.id, row.id);
+    }
+    if (result === 'ready' && session.userInfo?.id === account.id) {
       const title = `隧道 #${row.id} ${row.proxy.proxyName} 启动成功`;
       message.success(title);
       showTunnelStarted(title, row.remote, () => copyText(row.remote));

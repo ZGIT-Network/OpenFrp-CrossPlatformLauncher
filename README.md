@@ -6,9 +6,15 @@ OpenFrp CPL 跨平台启动器
 
 已配置 Github Action ，代码在 push 后会自动构建可执行文件。
 
+## 开机自启动与隧道恢复
+
+- Windows、macOS 和 Linux 用户可以在「设置 → 启动器设置」开启「开机自启动」，并单独选择是否恢复隧道。移动程序位置后，或旧版在带空格的安装路径下无法自启动时，请关闭再打开自启动开关，重新写入启动项。手动打开桌面启动器不会触发恢复。
+- Android 用户可以在同一页开启「重启后首次打开时恢复隧道」，默认关闭。允许通知后，系统开机广播会触发一条提醒。点击提醒或手动打开应用即可尝试恢复。系统禁止通知或厂商限制开机广播时，仍可手动打开。应用不会在重启后自行弹出界面或静默运行 Frpc。
+- 恢复需要登录仍然有效且 Frpc 可用。启动器会核对当前账号的隧道列表，跳过已禁用或已在线的隧道。快速启动链接不会写入恢复列表。开机时网络不可用，读取账户和隧道列表会分别最多重试 4 次。退出登录或关闭恢复开关可取消后续尝试。
+
 ## 安卓
 
-安卓端支持账号登录、创建和管理隧道、启动和停止 Frpc、运行日志及节点连通性测试。默认使用 Argo 登录，也可以切换到 Natayark ID。安卓端请在系统浏览器中完成授权，再返回启动器查看登录结果。
+安卓端支持账号登录、创建和管理隧道、启动和停止 Frpc、运行日志及节点连通性测试。默认使用 Argo 登录，也可以切换到 Natayark ID。安卓端请在系统浏览器中完成授权，再返回启动器查看登录结果。Argo 授权链接有效期为 5 分钟，浏览器打开失败时可重新打开或复制链接，无需重复申请。请勿将授权链接分享给他人。
 
 锁屏或切到后台前，可在启动器的「设置 → 启动器设置」打开系统电池设置，把 OpenFrp 的电池使用设为「不受限制」或加入电池优化的例外列表。部分厂商还需在应用管理中允许后台活动。Android 13 及以上可在同一页申请通知权限，授权后可从常驻通知查看或停止隧道。参见 [Android 后台电量管理](https://developer.android.com/training/monitoring-device-state/doze-standby)。
 
@@ -27,6 +33,19 @@ APK 生成在 `src-tauri/gen/android/app/build/outputs/apk/` 下。Gradle 从 Op
 - 本机离线构建可用 `OFCPL_ANDROID_FRPC_ARCHIVE` 指定本地归档。
 
 GitHub 普通构建上传调试 APK。标签发布使用 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD` 签名，再使用现有 Tauri 签名密钥生成更新签名。所有安卓发布版本使用相同的 Android 签名密钥。客户端检查已发布版本的更新清单，验证 APK 后交由系统安装器确认。
+
+## 回归测试
+
+在项目根目录执行以下命令。前端测试使用 Chromium 打开生产构建，模拟 Tauri 命令和接口响应，无需登录真实账户。已有 Chromium 时可设置 `CHROMIUM_PATH` 指向可执行文件，跳过浏览器安装。Rust 测试需要当前平台的 Tauri 开发依赖。
+
+```sh
+npm ci
+npx playwright install chromium
+npm test
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+```
+
+Android 真机验证时，开启恢复和通知权限，启动一条隧道后重启设备。点击通知，确认只恢复一次。停止隧道后再次打开应用，确认不会重新启动该隧道。另需验证 Argo 切换浏览器后授权返回、取消再登录及超时提示。
 
 # 开源协议
 

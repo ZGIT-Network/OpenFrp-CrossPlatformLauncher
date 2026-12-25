@@ -75,3 +75,18 @@ pub async fn open_android_notification_settings<R: Runtime>(
 ) -> Result<(), String> {
     call(&app, "notificationSettings", json!({}))
 }
+
+#[tauri::command]
+pub async fn check_auto_start<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
+    call(&app, "bootEnabled", json!({}))
+}
+
+#[tauri::command]
+pub async fn toggle_auto_start<R: Runtime>(app: AppHandle<R>, enable: bool) -> Result<(), String> {
+    call(&app, "configureBoot", json!({ "enable": enable }))
+}
+
+#[tauri::command]
+pub async fn take_autostart_restore<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
+    call(&app, "takeBootRestore", json!({}))
+}

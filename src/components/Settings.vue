@@ -19,9 +19,11 @@ import { type Credential, errorMessage, forgetWebSession } from '@/utils/apiClie
 import AccountDetails from './AccountDetails.vue';
 import ColoredLog from './ColoredLog.vue';
 import { globalLogService } from '@/services/logService';
+import { cancelStartupRestore } from '@/services/startupRestore';
 import { frpcDownloading } from '@/services/tunnelRuntime';
 import { useAppUpdates } from '@/services/appUpdates';
 import type { UpdateInfo } from '@/services/appUpdates';
+import { authorizationUrl } from '@/requests/argoAccess/authorization';
 import { argoCancelWait, argoRequestLogin, argoWaitAuthorization } from '@/requests/argoAccess/request';
 import { isAndroid } from '@/utils/platform';
 
@@ -188,6 +190,9 @@ function selectLoginTab(tab: LoginMode) {
 const Authorization = ref('');
 let generation = 0;
 let argoId = '';
+const argoLink = ref('');
+const showArgoLink = ref(false);
+const openingArgo = ref(false);
 let oauthId = '';
 let oauthReservation: Promise<string> | undefined;
 let oauthWindow: WebviewWindow | undefined;
@@ -210,6 +215,9 @@ function resetLogin() {
   if (argoId) void argoCancelWait(argoId).catch(console.error);
   oauthId = '';
   argoId = '';
+  argoLink.value = '';
+  showArgoLink.value = false;
+  openingArgo.value = false;
 }
 
 function cancelLogin() {
@@ -336,6 +344,21 @@ async function oauthLogin() {
   }
 }
 
+async function openArgoLink() {
+  if (!argoLink.value || openingArgo.value) return;
+  const attempt = generation;
+  openingArgo.value = true;
+  try {
+    await openUrl(argoLink.value);
+  } catch {
+    if (attempt !== generation || !argoLink.value) return;
+    showArgoLink.value = true;
+    message.warning('无法打开浏览器，请复制授权链接后手动打开');
+  } finally {
+    if (attempt === generation) openingArgo.value = false;
+  }
+}
+
 async function remoteLogin() {
   if (loginMode.value) return;
   loginFailure.value = '';
@@ -349,15 +372,14 @@ async function remoteLogin() {
       return;
     }
     argoId = request_uuid;
-    const url = new URL(authorization_url);
-    if (url.protocol !== 'https:' || url.hostname !== 'console.openfrp.net' || !url.searchParams.has('argoaccess')) {
-      throw new Error('授权地址校验失败');
-    }
-    await openUrl(url.href);
+    argoLink.value = authorizationUrl(authorization_url, request_uuid);
+    loginStatus.value = '请在浏览器中完成授权，然后返回启动器。链接有效期为 5 分钟。';
+    // Android 切换到浏览器时 WebView 可能暂停，先让原生端开始轮询。
+    const authorization = argoWaitAuthorization(request_uuid);
+    void openArgoLink();
+    const auth = await authorization;
     if (attempt !== generation) return;
-    loginStatus.value = '正在等待授权（最长 5 分钟）...';
-    const auth = await argoWaitAuthorization(request_uuid);
-    if (attempt !== generation) return;
+    argoLink.value = '';
     await finishLogin(auth, attempt);
     if (!isAndroid) {
       const window = getCurrentWindow();
@@ -401,20 +423,34 @@ const deepLinkEnabled = ref(false);
 const deepLinkLoading = ref(true);
 const canToggleDeepLink = !/mac/i.test(navigator.platform);
 const proxySettingLabel = isAndroid ? '绕过环境代理' : '绕过系统代理';
+const startupLabel = isAndroid ? '重启后首次打开时恢复隧道' : '开机自启动';
+async function readAutoStart() {
+  autoStartLoading.value = true;
+  try {
+    autoStart.value = await invoke<boolean>('check_auto_start');
+  } catch (error) {
+    message.error(`读取${startupLabel}状态失败：${errorMessage(error)}`);
+  } finally {
+    autoStartLoading.value = false;
+  }
+}
 async function toggleAutoStart(enabled: boolean) {
   if (autoStartLoading.value) return;
   autoStartLoading.value = true;
   try {
     await invoke('toggle_auto_start', { enable: enabled });
     autoStart.value = enabled;
-    message.success(`${enabled ? '启用' : '禁用'}开机自启动成功`);
+    if (!enabled) cancelStartupRestore();
+    message.success(`已${enabled ? '启用' : '禁用'}${startupLabel}`);
   } catch (error) {
-    message.error(`设置开机自启动失败：${errorMessage(error)}`);
+    message.error(`设置${startupLabel}失败：${errorMessage(error)}`);
+    await readAutoStart();
   } finally {
     autoStartLoading.value = false;
   }
 }
 function toggleAutoRestoreTunnels(value: boolean) {
+  if (!value) cancelStartupRestore();
   autoRestoreTunnels.value = value;
   localStorage.setItem('autoRestoreTunnels', String(value));
 }
@@ -472,9 +508,8 @@ async function saveNetworkSetting(key: NetworkKey, value: boolean | string) {
 onMounted(() => {
   void invoke<string>('get_cpl_version')
     .then(value => { currentVersion.value = value; }).catch(() => { currentVersion.value = '获取失败'; });
+  void readAutoStart();
   if (!isAndroid) {
-    void invoke<boolean>('check_auto_start')
-      .then(value => { autoStart.value = value; }).catch(console.error).finally(() => { autoStartLoading.value = false; });
     void invoke<boolean>('get_quick_start_enabled')
       .then(value => { deepLinkEnabled.value = value; }).catch(console.error).finally(() => { deepLinkLoading.value = false; });
   }
@@ -604,6 +639,14 @@ async function onFileChange(event: Event) {
                 @click="provider.start">{{ loginMode ? '等待登录' : provider.action }}</n-button>
               <n-button v-if="loginMode" @click="cancelLogin">取消</n-button>
             </div>
+            <template v-if="provider.name === 'argo' && argoLink">
+              <n-space>
+                <n-button size="small" :loading="openingArgo" @click="openArgoLink">重新打开浏览器</n-button>
+                <n-button size="small" @click="showArgoLink = !showArgoLink">{{ showArgoLink ? '隐藏' : '显示' }}授权链接</n-button>
+              </n-space>
+              <n-input v-if="showArgoLink" :value="argoLink" readonly aria-label="Argo 授权链接"
+                @focus="($event.target as HTMLInputElement)?.select()" />
+            </template>
           </div>
         </n-tab-pane>
         <n-tab-pane name="authorization">
@@ -667,12 +710,13 @@ async function onFileChange(event: Event) {
                 <n-button @click="configureNotifications">设置通知权限</n-button>
               </n-space>
             </template>
-            <n-space v-if="!isAndroid" align="center">
-              <n-switch :value="autoStart" :loading="autoStartLoading" aria-label="开机自启动" @update:value="toggleAutoStart" />
-              <span>开机自启动</span>
-              <n-button size="small" type="info" @click="debugAutoStart">调试状态</n-button>
+            <n-space align="center">
+              <n-switch :value="autoStart" :loading="autoStartLoading" :aria-label="startupLabel" @update:value="toggleAutoStart" />
+              <span>{{ startupLabel }}</span>
+              <n-button v-if="!isAndroid" size="small" type="info" @click="debugAutoStart">调试状态</n-button>
             </n-space>
-            <n-space v-if="autoStart" align="center">
+            <n-text v-if="isAndroid && autoStart" depth="3">允许通知后，设备重启时会提醒你打开启动器。也可以手动打开，登录仍有效时会尝试恢复隧道。</n-text>
+            <n-space v-if="!isAndroid && autoStart" align="center">
               <n-switch :value="autoRestoreTunnels" aria-label="开机时恢复上次运行的隧道" @update:value="toggleAutoRestoreTunnels" />
               <span>开机时恢复上次运行的隧道</span>
             </n-space>

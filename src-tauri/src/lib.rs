@@ -29,7 +29,7 @@ use tauri::command;
 #[cfg(any(desktop, target_os = "android"))]
 use tauri::{Emitter, Runtime, State};
 #[cfg(desktop)]
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+mod autostart;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -1293,11 +1293,11 @@ async fn kill_all_processes<R: Runtime>(app: tauri::AppHandle<R>) -> Result<(), 
     terminate_managed_tunnels(&app, true)
 }
 
-/// 查询当前是否以自启动模式运行（前端通过 invoke 调用，避免修改 URL 导致页面重载）
 #[cfg(desktop)]
-#[command]
 fn check_is_autostart() -> bool {
-    std::env::args().any(|arg| arg == "--autostart")
+    std::env::args_os()
+        .skip(1)
+        .any(|arg| arg == autostart::ARGUMENT)
 }
 
 #[cfg(desktop)]
@@ -1523,129 +1523,47 @@ fn get_cpl_version() -> Result<String, String> {
 #[cfg(desktop)]
 #[tauri::command]
 async fn toggle_auto_start(app: tauri::AppHandle, enable: bool) -> Result<(), String> {
-    let autostart_manager = app.autolaunch();
+    let autostart_manager = autostart::manager(&app)?;
 
-    // 添加重试机制
-    let mut retries = 3;
-    while retries > 0 {
-        match autostart_manager.is_enabled() {
-            Ok(current_state) => {
-                // 只在状态不一致时进行切换
-                if current_state != enable {
-                    let result = match enable {
-                        true => autostart_manager
-                            .enable()
-                            .map_err(|e| format!("启用失败: {}", e)),
-                        false => autostart_manager
-                            .disable()
-                            .map_err(|e| format!("禁用失败: {}", e)),
-                    };
-
-                    if let Err(e) = result {
-                        retries -= 1;
-                        if retries > 0 {
-                            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-                            continue;
-                        }
-                        return Err(e);
-                    }
-
-                    // 验证操作是否成功
-                    tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
-                    match autostart_manager.is_enabled() {
-                        Ok(new_state) => {
-                            if new_state != enable {
-                                retries -= 1;
-                                if retries > 0 {
-                                    tokio::time::sleep(tokio::time::Duration::from_millis(500))
-                                        .await;
-                                    continue;
-                                }
-                                return Err(format!(
-                                    "操作未生效: 目标状态 {} 但当前状态为 {}",
-                                    enable, new_state
-                                ));
-                            }
-                        }
-                        Err(e) => {
-                            retries -= 1;
-                            if retries > 0 {
-                                tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-                                continue;
-                            }
-                            return Err(format!("验证状态失败: {}", e));
-                        }
-                    }
-                }
-                return Ok(());
-            }
-            Err(e) => {
-                retries -= 1;
-                if retries > 0 {
-                    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-                    continue;
-                }
-                return Err(format!("检查状态失败: {}", e));
-            }
-        }
+    // 每次显式启用都重新写入当前路径，以修复移动程序后失效的启动项。
+    if enable {
+        autostart_manager
+            .enable()
+            .map_err(|e| format!("启用失败: {e}"))?;
+    } else if autostart_manager.is_enabled().map_err(|e| e.to_string())? {
+        autostart_manager
+            .disable()
+            .map_err(|e| format!("禁用失败: {e}"))?;
     }
-
-    Err("操作失败，已达到最大重试次数".to_string())
+    if check_auto_start(app).await? != enable {
+        return Err("开机自启动设置未生效，请检查系统启动项".into());
+    }
+    Ok(())
 }
 
 #[cfg(desktop)]
 #[tauri::command]
 async fn check_auto_start(app: tauri::AppHandle) -> Result<bool, String> {
-    let autostart_manager = app.autolaunch();
-
-    // 多次检查以确保状态稳定，增加重试机制
-    let mut retries = 3;
-    while retries > 0 {
-        match autostart_manager.is_enabled() {
-            Ok(state1) => {
-                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-                match autostart_manager.is_enabled() {
-                    Ok(state2) => {
-                        if state1 == state2 {
-                            return Ok(state1);
-                        } else {
-                            retries -= 1;
-                            if retries > 0 {
-                                tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
-                                continue;
-                            }
-                            return Err("状态不稳定，请重试".to_string());
-                        }
-                    }
-                    Err(e) => {
-                        retries -= 1;
-                        if retries > 0 {
-                            tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
-                            continue;
-                        }
-                        return Err(format!("第二次检查失败: {}", e));
-                    }
-                }
-            }
-            Err(e) => {
-                retries -= 1;
-                if retries > 0 {
-                    tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
-                    continue;
-                }
-                return Err(format!("检查状态失败: {}", e));
-            }
+    let manager = autostart::manager(&app)?;
+    let mut previous = None;
+    for _ in 0..3 {
+        let enabled = manager
+            .is_enabled()
+            .map_err(|e| format!("检查状态失败: {e}"))?;
+        if previous == Some(enabled) {
+            return Ok(enabled);
         }
+        previous = Some(enabled);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-
-    Err("检查自启动状态失败，已达到最大重试次数".to_string())
+    Err("自启动状态不稳定，请重试".into())
 }
 
 // 添加调试自启动状态的命令
 #[cfg(desktop)]
 #[tauri::command]
 async fn debug_auto_start(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    let autostart_manager = app.autolaunch();
+    let autostart_manager = autostart::manager(&app)?;
 
     let mut debug_info = serde_json::json!({
         "platform": std::env::consts::OS,
@@ -1977,10 +1895,6 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            Some(vec!["--autostart".into()]),
-        ))
         .plugin(tauri_plugin_deep_link::init())
         .manage(FrpcProcesses::default());
 
@@ -2079,6 +1993,12 @@ pub fn run() {
             android_update::check_update,
             #[cfg(target_os = "android")]
             android_update::download_and_install_update,
+            #[cfg(target_os = "android")]
+            android::check_auto_start,
+            #[cfg(target_os = "android")]
+            android::toggle_auto_start,
+            #[cfg(target_os = "android")]
+            android::take_autostart_restore,
             #[cfg(target_os = "android")]
             android::open_android_battery_settings,
             #[cfg(target_os = "android")]
