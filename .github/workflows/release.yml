@@ -62,10 +62,14 @@ jobs:
           - platform: linux-x64
             runner: ubuntu-22.04
           - platform: macos-universal
-            runner: macos-latest
             target: universal-apple-darwin
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-    runs-on: ${{ matrix.runner }}
+    # Keep the same universal target, but try another hosted pool on each retry.
+    runs-on: >-
+      ${{ matrix.runner ||
+          github.run_attempt == '2' && 'macos-26-intel' ||
+          github.run_attempt == '3' && 'xcode-27' ||
+          'macos-26' }}
     defaults:
       run:
         shell: bash
@@ -143,7 +147,12 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.TEAM_ID }}
         run: |
           bundle="src-tauri/target/$TARGET/release/bundle"
-          codesign --verify --deep --strict "$bundle"/macos/*.app
+          apps=("$bundle"/macos/*.app)
+          test "${#apps[@]}" -eq 1
+          app="${apps[0]}"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$executable" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$app"
           images=("$bundle"/dmg/*.dmg)
           test "${#images[@]}" -eq 1
           dmg="${images[0]}"
