@@ -312,6 +312,8 @@ test('quick links work while signed out, including repeat links, copy, uptime an
   await page.getByText('登录后可管理账户下的隧道').waitFor();
   const external = page.locator('.external-row');
   await external.getByText('link71').waitFor();
+  assert.equal(await page.locator('.external-card').getByText('全部停止').count(), 0);
+  await external.getByText('运行中', { exact: true }).waitFor();
   assert.match(await external.innerText(), /已运行 1 分/);
   await page.evaluate(async link => {
     document.execCommand = cmd => { if (cmd === 'copy') window.copied = String(getSelection()); return true; };
@@ -400,4 +402,16 @@ test('a queued stop cannot kill a replacement quick-start process with the same 
   await page.getByText(/失败 1 条（#10/).waitFor();
   await page.locator('.tunnel-grid').getByText('快速启动', { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => started), ['10']);
+});
+
+test('quick start keeps long names and copyable addresses within a narrow window', async t => {
+  const link = quickLink(71).replace('link71', '长名称'.repeat(12)).replace('host71', 'verylong'.repeat(8));
+  const page = await launcher(t, { boot: false, route: 'proxylist', quickLinks: [link] });
+  const row = page.locator('.external-row');
+  await row.waitFor();
+  for (const width of [320, 390, 640, 840, 1205]) {
+    await page.setViewportSize({ width, height: 720 });
+    assert.equal(await row.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.equal(await page.locator('.app-page-scroll').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  }
 });

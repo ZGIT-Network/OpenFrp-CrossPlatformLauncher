@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useDialog, useMessage } from 'naive-ui';
+import { useDialog, useMessage, useThemeVars } from 'naive-ui';
 import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import {
-  ArrowDownOutline, ArrowUpOutline, CopyOutline, FlashOutline, GridOutline,
-  ListOutline, Refresh, SearchOutline, StopCircleOutline, TimeOutline,
+  ArrowDownOutline, ArrowUpOutline, CopyOutline, Ellipse, GridOutline,
+  ListOutline, RefreshOutline, SearchOutline, StopCircleOutline, TimeOutline,
 } from '@vicons/ionicons5';
 import copy from 'copy-to-clipboard';
 import frpApiGetUserProxies from '@/requests/frpApi/frpApiGetUserProxies';
@@ -26,6 +26,7 @@ import {
   pendingTunnels, rememberTunnel, runningTunnels, startManagedTunnel, stopManagedTunnel,
 } from '@/services/tunnelRuntime';
 
+const theme = useThemeVars();
 const message = useMessage();
 const dialog = useDialog();
 const showTunnelStarted = useTunnelStartedNotice();
@@ -370,52 +371,42 @@ function selectAction(key: string, row: Row) {
           </n-button>
         </n-button-group>
         <n-button :loading="loading" aria-label="刷新隧道列表" title="刷新隧道列表" @click="fetchList()">
-          <template #icon><n-icon><Refresh /></n-icon></template>
+          <template #icon><n-icon><RefreshOutline /></n-icon></template>
         </n-button>
       </div>
     </div>
 
-    <n-card v-if="external.length" class="external-card" size="small">
-      <template #header>
-        <div class="external-header">
-          <n-icon class="external-icon"><FlashOutline /></n-icon>
-          <div class="external-heading">
-            <n-text strong>外部快速启动隧道</n-text>
-            <n-text depth="3" class="external-caption">通过快速启动链接在本机拉起，未登录该账户</n-text>
-          </div>
-        </div>
-      </template>
-      <template #header-extra>
-        <n-button size="tiny" quaternary type="error" :loading="stoppingExternal" :disabled="!!batch" @click="stopAllExternal">
+    <section v-if="external.length" class="external-card" aria-label="外部快速启动隧道">
+      <div v-if="external.length > 1" class="external-heading">
+        <n-text strong>外部快速启动隧道</n-text>
+        <n-button text type="error" :loading="stoppingExternal" :disabled="!!batch" @click="stopAllExternal">
           全部停止
         </n-button>
-      </template>
-      <div class="external-list">
-        <div v-for="tunnel in external" :key="tunnel.id" class="external-row">
-          <div class="external-main">
-            <div class="external-title">
-              <n-tag type="success" size="small" :bordered="false">运行中</n-tag>
-              <n-text strong>#{{ tunnel.id }}</n-text>
-              <n-text v-if="tunnel.name" strong class="external-name">{{ tunnel.name }}</n-text>
-            </div>
-            <div class="external-meta">
-              <button v-if="tunnel.remote" type="button" class="external-attr" title="复制远程地址"
-                @click="copyText(tunnel.remote)">
-                <n-icon><CopyOutline /></n-icon>{{ tunnel.remote }}
-              </button>
-              <span v-if="tunnel.startedAt" class="external-attr">
-                <n-icon><TimeOutline /></n-icon>已运行 {{ uptime(tunnel.startedAt) }}
-              </span>
-            </div>
-          </div>
-          <n-button size="small" type="error" secondary :loading="pendingTunnels.has(tunnel.id)" :disabled="stoppingExternal"
-            @click="stop(tunnel.id)">
-            <template #icon><n-icon><StopCircleOutline /></n-icon></template>
-            停止
-          </n-button>
-        </div>
       </div>
-    </n-card>
+      <div v-for="tunnel in external" :key="tunnel.id" class="external-row">
+        <div class="external-main">
+          <div class="external-title">
+            <n-tag type="success" size="small" :bordered="false">运行中</n-tag>
+            <n-text strong>#{{ tunnel.id }}</n-text>
+            <n-text v-if="tunnel.name" strong>{{ tunnel.name }}</n-text>
+          </div>
+          <div class="external-meta">
+            <button v-if="tunnel.remote" type="button" class="tunnel-address external-attr" title="复制远程地址"
+              @click="copyText(tunnel.remote)">
+              <n-icon :component="CopyOutline" aria-hidden="true" /><span>{{ tunnel.remote }}</span>
+            </button>
+            <span v-if="tunnel.startedAt" class="external-attr">
+              <n-icon :component="TimeOutline" aria-hidden="true" />已运行 {{ uptime(tunnel.startedAt) }}
+            </span>
+          </div>
+        </div>
+        <n-button size="small" type="error" secondary :loading="pendingTunnels.has(tunnel.id)"
+          :disabled="stoppingExternal" @click="stop(tunnel.id)">
+          <template #icon><n-icon :component="StopCircleOutline" /></template>
+          停止
+        </n-button>
+      </div>
+    </section>
 
     <n-card v-if="!session.signedIn">
       <n-empty description="登录后可管理账户下的隧道">
@@ -427,7 +418,7 @@ function selectAction(key: string, row: Row) {
         锁屏或切到后台时，请允许 OpenFrp 在后台运行，并将电池使用设为「不受限制」。
         <n-button text type="primary" @click="router.push({ path: '/settings', query: { section: 'background' } })">后台运行设置</n-button>
       </n-alert>
-      <n-card size="small" class="tunnel-tools">
+      <div class="tunnel-tools">
         <div class="tunnel-filters">
           <n-input v-model:value="search" placeholder="搜索名称、ID、节点、协议或地址" clearable class="tunnel-search"
             :input-props="{ 'aria-label': '搜索隧道' }" :disabled="!!batch">
@@ -465,7 +456,7 @@ function selectAction(key: string, row: Row) {
             <n-button size="small" :disabled="!addresses" @click="copyText(addresses)">复制地址</n-button>
           </template>
         </div>
-      </n-card>
+      </div>
 
       <n-alert v-if="listError" type="warning" title="获取隧道列表失败">{{ listError }}</n-alert>
       <n-skeleton v-if="loading && !rows.length" :height="100" />
@@ -493,7 +484,8 @@ function selectAction(key: string, row: Row) {
             </td>
             <td>
               <n-text strong>{{ row.proxy.proxyName }}</n-text>
-              <div><n-text depth="3">#{{ row.id }}</n-text>
+              <div class="tunnel-title">
+                <n-text depth="3">#{{ row.id }}</n-text>
                 <n-tag v-if="runningTunnels.get(row.id)?.external" size="small" type="info">快速启动</n-tag>
               </div>
             </td>
@@ -508,7 +500,9 @@ function selectAction(key: string, row: Row) {
               <template v-else>—</template>
             </td>
             <td>
-              <span class="state-label" :data-state="tunnelState(row.proxy)">{{ statusLabel(row) }}</span>
+              <span class="state-label" :data-state="tunnelState(row.proxy)">
+                <n-icon :component="Ellipse" :size="7" aria-hidden="true" />{{ statusLabel(row) }}
+              </span>
               <div v-if="quickUptime(row.id)" class="quick-uptime">{{ quickUptime(row.id) }}</div>
             </td>
             <td>
@@ -547,7 +541,9 @@ function selectAction(key: string, row: Row) {
           <template #footer>
             <div v-if="quickUptime(row.id)" class="quick-uptime">{{ quickUptime(row.id) }}</div>
             <n-space justify="space-between" align="center" :size="8">
-              <span class="state-label" :data-state="tunnelState(row.proxy)">{{ statusLabel(row) }}</span>
+              <span class="state-label" :data-state="tunnelState(row.proxy)">
+                <n-icon :component="Ellipse" :size="7" aria-hidden="true" />{{ statusLabel(row) }}
+              </span>
               <RowActions :row="row" :busy="!!batch || modifying.has(row.proxy.id)" :disabled-reason="disabledReason(row)"
                 @action="selectAction($event, row)" @toggle="toggle(row)" />
             </n-space>
@@ -571,7 +567,6 @@ function selectAction(key: string, row: Row) {
   gap: 12px;
   container-type: inline-size;
 }
-.tunnel-page :deep(.n-card) { border-radius: 8px; }
 .tunnel-heading, .heading-actions, .tunnel-title, .batch-bar, .sort-controls {
   display: flex;
   align-items: center;
@@ -593,7 +588,7 @@ function selectAction(key: string, row: Row) {
 .sort-controls .n-select { min-width: 0; }
 .batch-bar { flex-wrap: wrap; padding-top: 12px; }
 .tunnel-grid .chosen { border-color: var(--launcher-link); }
-.tunnel-table { table-layout: fixed; border-radius: 8px; overflow-wrap: anywhere; }
+.tunnel-table { table-layout: fixed; overflow-wrap: anywhere; }
 .tunnel-table .check-col { width: 42px; }
 .tunnel-table .action-col { width: 100px; }
 .tunnel-table .state-col { width: 120px; }
@@ -601,10 +596,10 @@ function selectAction(key: string, row: Row) {
 .tunnel-table .tunnel-address { color: var(--launcher-link); }
 .quick-uptime { font-size: 12px; opacity: .75; font-variant-numeric: tabular-nums; }
 .state-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-.state-label::before { content: ''; width: 7px; height: 7px; background: #9299a1; border-radius: 50%; }
-.state-label[data-state="local"]::before { background: #22a974; }
-.state-label[data-state="remote"]::before { background: #509bd9; }
-.state-label[data-state="disabled"]::before { background: #d69531; }
+.state-label .n-icon { color: v-bind('theme.textColorDisabled'); }
+.state-label[data-state="local"] .n-icon { color: v-bind('theme.successColor'); }
+.state-label[data-state="remote"] .n-icon { color: v-bind('theme.infoColor'); }
+.state-label[data-state="disabled"] .n-icon { color: v-bind('theme.warningColor'); }
 @container (min-width: 601px) {
   .tunnel-filters { grid-template-columns: 1fr 1fr minmax(160px, 1fr) auto; }
   .batch-bar .n-checkbox { width: auto; }
@@ -636,56 +631,36 @@ function selectAction(key: string, row: Row) {
 }
 .tunnel-address:hover { text-decoration: underline; }
 
-.external-card :deep(.n-card-header) { align-items: flex-start; }
-.external-header { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.external-icon {
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  font-size: 16px;
-  color: #4a9cff;
-  background: rgba(74, 156, 255, 0.14);
-}
-.external-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.external-caption { font-size: 12px; font-weight: 400; line-height: 1.3; }
-.external-list { display: flex; flex-direction: column; gap: 8px; }
-.external-row {
+.external-card { display: grid; gap: 8px; }
+.external-heading, .external-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.external-row {
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(128, 128, 128, 0.08);
-  border: 1px solid rgba(128, 128, 128, 0.14);
+  background: rgba(128, 128, 128, .08);
+  border: 1px solid rgba(128, 128, 128, .14);
 }
-.external-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.external-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.external-name { overflow-wrap: anywhere; }
-.external-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
-.external-attr {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
+.external-main { min-width: 0; display: grid; gap: 6px; }
+.external-title, .external-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.external-meta {
+  gap: 4px 14px;
   font-size: 12px;
   line-height: 1.4;
-  color: inherit;
-  opacity: 0.68;
-  overflow-wrap: anywhere;
-  text-align: left;
+  font-variant-numeric: tabular-nums;
+  color: v-bind('theme.textColor2');
 }
-button.external-attr { cursor: pointer; }
-button.external-attr:hover { opacity: 1; text-decoration: underline; }
-@media (max-width: 520px) {
-  .external-row { align-items: stretch; flex-direction: column; }
-  .external-row > .n-button { width: 100%; }
+.external-attr { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.external-attr .n-icon { flex-shrink: 0; }
+.external-row > .n-button { flex-shrink: 0; }
+@container (max-width: 500px) {
+  .external-row { align-items: flex-start; gap: 8px; }
+  .external-meta { flex-direction: column; align-items: flex-start; }
+}
+@media (pointer: coarse) {
+  .external-card .n-button, .external-attr.tunnel-address { min-height: 36px; }
 }
 </style>

@@ -35,7 +35,7 @@ export default defineConfig(async () => ({
   // macOS (WKWebView) 下偶发出现依赖未被预构建/分包导致的组件为 undefined，
   // 将 vicons 显式加入 optimizeDeps 可显著降低图标缺失概率
   optimizeDeps: {
-    include: ['@vicons/ionicons5', '@vicons/tabler']
+    include: ['@vicons/ionicons5']
   },
   build: {
     rollupOptions: {
