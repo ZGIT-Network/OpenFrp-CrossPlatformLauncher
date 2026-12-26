@@ -3031,8 +3031,10 @@ dependencies = [
  "tiny_http",
  "tokio",
  "winreg 0.50.0",
+ "x11-dl",
  "x25519-dalek",
  "xsalsa20poly1305",
+ "zbus",
  "zip 0.6.6",
 ]
 

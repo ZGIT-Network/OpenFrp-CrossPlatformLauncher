@@ -172,7 +172,7 @@ async function checkForUpdates() {
 
 let disposed = false;
 let resizeTimer: ReturnType<typeof setTimeout> | undefined;
-let hasTray = false;
+let checkingTray = false;
 let closeDialog: ReturnType<typeof dialog.warning> | undefined;
 const cleanups: (() => void)[] = [];
 async function register(listener: Promise<() => void>) {
@@ -185,15 +185,29 @@ async function register(listener: Promise<() => void>) {
   }
 }
 
-function handleClose(window: NonNullable<typeof appWindow>) {
-  if (closeDialog) return;
+const trayAvailable = () => invoke<boolean>('has_tray').catch(() => false);
+
+async function handleClose(window: NonNullable<typeof appWindow>) {
+  if (closeDialog || checkingTray) return;
+  checkingTray = true;
+  const hasTray = await trayAvailable();
+  checkingTray = false;
+  if (disposed) return;
   closeDialog = dialog.warning({
     title: '二次确认',
     content: '确认退出程序？',
     positiveText: hasTray ? '最小化到托盘' : '最小化到任务栏',
     negativeText: '彻底退出',
     onAfterLeave: () => { closeDialog = undefined; },
-    onPositiveClick: () => (hasTray ? window.hide() : window.minimize()).catch(error => message.error(errorMessage(error))),
+    onPositiveClick: async () => {
+      try {
+        if (hasTray && await trayAvailable()) await window.hide();
+        else await window.minimize();
+      } catch (error) {
+        message.error(errorMessage(error));
+        return false;
+      }
+    },
     onNegativeClick: async () => {
       try {
         globalLogService.flush();
@@ -211,7 +225,6 @@ onMounted(() => {
   void restoreAtStartup().catch(error => message.error(`恢复隧道失败：${errorMessage(error)}`));
   const window = appWindow;
   if (!window) return;
-  void invoke<boolean>('has_tray').then(value => { hasTray = value; }).catch(console.error);
   void window.isMaximized().then(value => { isMaximized.value = value; }).catch(console.error);
   // 缩放时减少 Windows 和 macOS 发往主线程的 IPC。
   void register(window.onResized(() => {
@@ -222,7 +235,7 @@ onMounted(() => {
   }));
   void register(window.onCloseRequested(event => {
     event.preventDefault();
-    handleClose(window);
+    void handleClose(window);
   }));
   void register(listen<string>('tray-copy-link', ({ payload }) => copyAddress(payload)));
   void register(listen<string>('tray-error', ({ payload }) => message.error(payload)));

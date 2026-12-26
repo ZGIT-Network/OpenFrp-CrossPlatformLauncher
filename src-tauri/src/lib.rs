@@ -36,6 +36,8 @@ mod android;
 #[cfg(target_os = "android")]
 mod android_update;
 mod api_proxy;
+#[cfg(target_os = "linux")]
+mod linux_tray;
 #[cfg(desktop)]
 mod update;
 #[cfg(desktop)]
@@ -1429,25 +1431,14 @@ fn set_tray_menu<R: Runtime>(app: &tauri::AppHandle<R>) {
 
 #[cfg(desktop)]
 #[command]
-fn has_tray(app: tauri::AppHandle) -> bool {
-    app.tray_by_id("main").is_some()
-}
-
-// libappindicator-sys panics instead of returning an error when no provider is
-// installed. Keep the library loaded until the tray has acquired its own handle.
-#[cfg(target_os = "linux")]
-fn load_indicator() -> Option<libloading::Library> {
-    [
-        "libayatana-appindicator3.so.1",
-        "libappindicator3.so.1",
-        "libayatana-appindicator3.so",
-        "libappindicator3.so",
-    ]
-    .iter()
-    .find_map(|name| {
-        // SAFETY: same fixed system libraries as libappindicator-sys, on GTK's main thread.
-        unsafe { libloading::Library::new(*name) }.ok()
-    })
+async fn has_tray(app: tauri::AppHandle) -> bool {
+    if app.tray_by_id("main").is_none() {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    return linux_tray::has_host().await;
+    #[cfg(not(target_os = "linux"))]
+    true
 }
 
 #[cfg(desktop)]
@@ -1951,7 +1942,7 @@ pub fn run() {
             }
 
             #[cfg(target_os = "linux")]
-            if let Some(_indicator) = load_indicator() {
+            if let Some(_indicator) = linux_tray::load_indicator() {
                 if let Err(error) = create_tray_menu(app) {
                     eprintln!("系统托盘不可用，将最小化到任务栏: {error}");
                 }

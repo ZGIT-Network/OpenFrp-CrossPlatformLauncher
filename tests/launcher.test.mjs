@@ -33,7 +33,11 @@ function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart
         return { request_uuid: id, authorization_url: invalidLink || 'https://console.openfrp.net/usercenter?argoAccess=' + id };
       }
       case 'check_update': return update;
-      case 'has_tray': return tray;
+      case 'has_tray': {
+        const current = Array.isArray(tray) ? tray.shift() : tray;
+        if (current === null) throw new Error('Tray unavailable');
+        return current;
+      }
       case 'plugin:opener|open_url':
         if (update?.manual) return;
         throw new Error('No browser available');
@@ -420,17 +424,22 @@ test('quick start keeps long names and copyable addresses within a narrow window
   }
 });
 
-for (const tray of [false, true]) {
-  test(`close dialog ${tray ? 'hides to tray' : 'minimizes when the tray is unavailable'}`, async t => {
+for (const [scenario, tray, offered, hidden] of [
+  ['no tray', false, false, false],
+  ['working tray', true, true, true],
+  ['tray query fails', null, false, false],
+  ['panel exits while dialog is open', [true, false], true, false],
+]) {
+  test('close dialog with ' + scenario, async t => {
     const page = await launcher(t, { boot: false, tray });
-    await page.waitForFunction(() => calls.some(([cmd]) => cmd === 'has_tray'));
+    await page.waitForFunction(() => calls.some(([cmd]) => cmd === 'take_startup_links'));
     await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
       event: 'tauri://close-requested', payload: null,
     }));
-    await page.getByText(tray ? '最小化到托盘' : '最小化到任务栏', { exact: true }).click();
+    await page.getByText(offered ? '最小化到托盘' : '最小化到任务栏', { exact: true }).click();
     const actions = await page.evaluate(() => calls.map(([cmd]) => cmd)
       .filter(cmd => cmd === 'plugin:window|hide' || cmd === 'plugin:window|minimize'));
-    assert.deepEqual(actions, [tray ? 'plugin:window|hide' : 'plugin:window|minimize']);
+    assert.deepEqual(actions, [hidden ? 'plugin:window|hide' : 'plugin:window|minimize']);
   });
 }
 
