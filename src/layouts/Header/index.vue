@@ -162,8 +162,8 @@ async function checkForUpdates() {
       duration: 10000,
       content: () => h(NButton, {
         text: true, type: 'primary', disabled: installing.value,
-        onClick: () => { notice.destroy(); void installUpdate(update.latest); },
-      }, () => '立即更新'),
+        onClick: () => { notice.destroy(); void installUpdate(update); },
+      }, () => update.manual?.label ?? '立即更新'),
     });
   } catch (error) {
     console.error('检查更新失败:', error);
@@ -172,6 +172,7 @@ async function checkForUpdates() {
 
 let disposed = false;
 let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+let hasTray = false;
 let closeDialog: ReturnType<typeof dialog.warning> | undefined;
 const cleanups: (() => void)[] = [];
 async function register(listener: Promise<() => void>) {
@@ -189,10 +190,10 @@ function handleClose(window: NonNullable<typeof appWindow>) {
   closeDialog = dialog.warning({
     title: '二次确认',
     content: '确认退出程序？',
-    positiveText: '最小化到托盘',
+    positiveText: hasTray ? '最小化到托盘' : '最小化到任务栏',
     negativeText: '彻底退出',
     onAfterLeave: () => { closeDialog = undefined; },
-    onPositiveClick: () => window.hide().catch(error => message.error(errorMessage(error))),
+    onPositiveClick: () => (hasTray ? window.hide() : window.minimize()).catch(error => message.error(errorMessage(error))),
     onNegativeClick: async () => {
       try {
         globalLogService.flush();
@@ -210,6 +211,7 @@ onMounted(() => {
   void restoreAtStartup().catch(error => message.error(`恢复隧道失败：${errorMessage(error)}`));
   const window = appWindow;
   if (!window) return;
+  void invoke<boolean>('has_tray').then(value => { hasTray = value; }).catch(console.error);
   void window.isMaximized().then(value => { isMaximized.value = value; }).catch(console.error);
   // 缩放时减少 Windows 和 macOS 发往主线程的 IPC。
   void register(window.onResized(() => {

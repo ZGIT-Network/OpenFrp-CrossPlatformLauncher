@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 import { useMessage } from 'naive-ui';
 import { invoke } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { listen } from '@tauri-apps/api/event';
 import { errorMessage } from '@/utils/apiClient';
 import { isAndroid } from '@/utils/platform';
@@ -9,14 +10,24 @@ export interface UpdateInfo {
   title: string;
   latest: string;
   msg: string;
+  manual?: { label: string; url: string };
 }
 
 const installing = ref(false);
 
 export function useAppUpdates() {
   const message = useMessage();
-  async function installUpdate(version: string) {
+  async function installUpdate(update: UpdateInfo) {
     if (installing.value) return;
+    if (update.manual) {
+      try {
+        await openUrl(update.manual.url);
+      } catch (error) {
+        message.error(`打开下载地址失败：${errorMessage(error)}`);
+      }
+      return;
+    }
+    const version = update.latest;
     installing.value = true;
     const progress = message.loading('正在下载更新...', { duration: 0 });
     let unlisten: (() => void) | undefined;

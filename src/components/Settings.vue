@@ -153,9 +153,9 @@ async function checkUpdate() {
         `发现新版本 v${update.latest}`, h('br'), `当前版本 v${currentVersion.value}`,
         h('pre', { class: 'update-release-notes' }, update.msg),
       ]),
-      positiveText: '立即更新',
+      positiveText: update.manual?.label ?? '立即更新',
       negativeText: '取消',
-      onPositiveClick: () => { void installUpdate(update.latest); },
+      onPositiveClick: () => { void installUpdate(update); },
     });
   } catch (error) {
     message.error(`检查更新失败：${errorMessage(error)}`);

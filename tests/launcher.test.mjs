@@ -11,7 +11,7 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart, failStart, quickLinks = [], quickEnabled = true }) {
+function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart, failStart, quickLinks = [], quickEnabled = true, tray = true, update = null }) {
   const calls = window.calls = [];
   const logins = window.logins = {};
   const started = window.started = [];
@@ -32,7 +32,11 @@ function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart
         const id = 'req' + (++requests);
         return { request_uuid: id, authorization_url: invalidLink || 'https://console.openfrp.net/usercenter?argoAccess=' + id };
       }
-      case 'plugin:opener|open_url': throw new Error('No browser available');
+      case 'check_update': return update;
+      case 'has_tray': return tray;
+      case 'plugin:opener|open_url':
+        if (update?.manual) return;
+        throw new Error('No browser available');
       case 'argo_wait_authorization': return new Promise(resolve => { logins[args.requestUuid] = resolve; });
       case 'take_autostart_restore': return boot;
       case 'check_auto_start': case 'check_frpc': return true;
@@ -415,3 +419,41 @@ test('quick start keeps long names and copyable addresses within a narrow window
     assert.equal(await page.locator('.app-page-scroll').evaluate(el => el.scrollWidth <= el.clientWidth), true);
   }
 });
+
+for (const tray of [false, true]) {
+  test(`close dialog ${tray ? 'hides to tray' : 'minimizes when the tray is unavailable'}`, async t => {
+    const page = await launcher(t, { boot: false, tray });
+    await page.waitForFunction(() => calls.some(([cmd]) => cmd === 'has_tray'));
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+      event: 'tauri://close-requested', payload: null,
+    }));
+    await page.getByText(tray ? '最小化到托盘' : '最小化到任务栏', { exact: true }).click();
+    const actions = await page.evaluate(() => calls.map(([cmd]) => cmd)
+      .filter(cmd => cmd === 'plugin:window|hide' || cmd === 'plugin:window|minimize'));
+    assert.deepEqual(actions, [tray ? 'plugin:window|hide' : 'plugin:window|minimize']);
+  });
+}
+
+test('portable download opens the browser and never invokes an installer', async t => {
+  const manual = { label: '下载便携版', url: 'https://example.org/OpenFrp-CPL_0.10.2_windows-x64-portable.exe' };
+  const update = { title: '发现新版本', latest: '0.10.2', msg: '更新说明', manual };
+  const page = await launcher(t, { boot: false, update });
+  await page.locator('.n-notification').getByText(manual.label).click();
+  await page.getByText('检查更新', { exact: true }).click();
+  await page.locator('.n-dialog').getByText(manual.label).click();
+  await page.waitForFunction(() => calls.filter(([cmd]) => cmd === 'plugin:opener|open_url').length === 2);
+  const actions = await page.evaluate(() => calls.filter(([cmd]) =>
+    cmd === 'download_and_install_update' || cmd === 'plugin:opener|open_url').map(([, args]) => args.url));
+  assert.deepEqual(actions, [manual.url, manual.url]);
+});
+
+for (const android of [false, true]) {
+  test(`${android ? 'Android' : 'desktop'} managed update still invokes the installer`, async t => {
+    const update = { title: '发现新版本', latest: '0.10.2', msg: '更新说明' };
+    const page = await launcher(t, { boot: false, android, update });
+    await page.locator('.n-notification').getByText('立即更新').click();
+    await page.waitForFunction(() => calls.some(([cmd]) => cmd === 'download_and_install_update'));
+    assert.deepEqual(await page.evaluate(() => calls.find(([cmd]) =>
+      cmd === 'download_and_install_update')[1]), { version: update.latest });
+  });
+}

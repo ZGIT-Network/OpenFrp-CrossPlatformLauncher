@@ -1428,6 +1428,29 @@ fn set_tray_menu<R: Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 #[cfg(desktop)]
+#[command]
+fn has_tray(app: tauri::AppHandle) -> bool {
+    app.tray_by_id("main").is_some()
+}
+
+// libappindicator-sys panics instead of returning an error when no provider is
+// installed. Keep the library loaded until the tray has acquired its own handle.
+#[cfg(target_os = "linux")]
+fn load_indicator() -> Option<libloading::Library> {
+    [
+        "libayatana-appindicator3.so.1",
+        "libappindicator3.so.1",
+        "libayatana-appindicator3.so",
+        "libappindicator3.so",
+    ]
+    .iter()
+    .find_map(|name| {
+        // SAFETY: same fixed system libraries as libappindicator-sys, on GTK's main thread.
+        unsafe { libloading::Library::new(*name) }.ok()
+    })
+}
+
+#[cfg(desktop)]
 fn create_tray_menu(app: &tauri::App) -> Result<TrayIcon, Box<dyn std::error::Error>> {
     let menu = Menu::with_items(
         app,
@@ -1927,7 +1950,15 @@ pub fn run() {
                 }
             }
 
-            #[cfg(desktop)]
+            #[cfg(target_os = "linux")]
+            if let Some(_indicator) = load_indicator() {
+                if let Err(error) = create_tray_menu(app) {
+                    eprintln!("系统托盘不可用，将最小化到任务栏: {error}");
+                }
+            } else {
+                eprintln!("未安装 AppIndicator，将最小化到任务栏");
+            }
+            #[cfg(all(desktop, not(target_os = "linux")))]
             let _tray = create_tray_menu(app)?;
 
             #[cfg(target_os = "windows")]
@@ -1987,6 +2018,8 @@ pub fn run() {
             web_session::forget_web_session,
             #[cfg(desktop)]
             update::check_update,
+            #[cfg(desktop)]
+            has_tray,
             get_build_info,
             get_system_info,
             get_detailed_system_info,

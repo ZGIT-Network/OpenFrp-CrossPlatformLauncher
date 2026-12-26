@@ -3006,6 +3006,7 @@ dependencies = [
  "crypto_box",
  "flate2",
  "libc",
+ "libloading",
  "minisign-verify",
  "once_cell",
  "rand_core 0.6.4",

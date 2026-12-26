@@ -12,6 +12,7 @@ commands.allow = [
   "get_frpc_cli_version",
   "kill_all_processes",
   "exit_app",
+  "has_tray",
   "take_startup_links",
   "take_autostart_restore",
   "get_quick_start_enabled",
