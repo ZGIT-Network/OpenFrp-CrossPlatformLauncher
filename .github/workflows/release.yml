@@ -137,7 +137,11 @@ jobs:
             unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
             args+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
           fi
-          npm run tauri -- build --ci "${args[@]}"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            bash scripts/build-linux.sh "${args[@]}"
+          else
+            npm run tauri -- build --ci "${args[@]}"
+          fi
 
       - name: Notarize and staple the signed Tauri DMG
         if: runner.os == 'macOS' && env.SIGNED == 'true'
