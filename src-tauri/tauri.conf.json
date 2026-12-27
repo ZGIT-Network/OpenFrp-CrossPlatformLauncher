@@ -76,7 +76,7 @@
     },
     "linux": {
       "deb": {
-        "depends": ["libayatana-appindicator3-1 | libappindicator3-1"]
+        "recommends": ["libayatana-appindicator3-1 | libappindicator3-1"]
       },
       "rpm": {
         "depends": ["(libayatana-appindicator3.so.1()(64bit) or libappindicator3.so.1()(64bit))"]
