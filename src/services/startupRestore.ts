@@ -1,5 +1,7 @@
 // 每次启动只恢复一次，用户关闭设置时也要停止等待中的恢复任务。
 let cancelled = false;
+export const startupRestoreCancelled = () => cancelled;
+
 export function cancelStartupRestore() {
   cancelled = true;
 }

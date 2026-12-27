@@ -20,6 +20,9 @@ class TunnelService : Service() {
         private const val STOP = "com.of_cpl.app.STOP_TUNNELS"
     }
 
+    private var stopChannel: Channel? = null
+    private var stoppedByUser = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -42,15 +45,20 @@ class TunnelService : Service() {
             .addAction(0, "停止所有隧道", stop)
             .build())
         running = true
-        if (!requested || intent?.action == STOP) stopSelf(startId)
+        stopChannel = onStop
+        stoppedByUser = intent?.action == STOP
+        if (!requested || stoppedByUser) stopSelf(startId)
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         running = false
-        requested = false
-        onStop?.send(JSObject())
-        onStop = null
+        // An idle service can be destroyed after another tunnel requested a new one.
+        if (stopChannel === onStop) {
+            requested = false
+            onStop = null
+            stopChannel?.send(JSObject().apply { put("requested", stoppedByUser) })
+        }
         super.onDestroy()
     }
 }

@@ -23,7 +23,8 @@ import { editorButtonProps } from '@/utils/proxies';
 import { isAndroid } from '@/utils/platform';
 import { notifySystem, useTunnelStartedNotice } from '@/services/tunnelNotifications';
 import {
-  pendingTunnels, rememberTunnel, runningTunnels, startManagedTunnel, stopManagedTunnel,
+  canStop, isPending, isUnconfirmed, refreshRunningTunnels, rememberTunnel, runningTunnels,
+  startManagedTunnel, stopManagedTunnel, stoppingTunnels,
 } from '@/services/tunnelRuntime';
 
 const theme = useThemeVars();
@@ -45,19 +46,29 @@ const modifying = ref(new Set<number>());
 let requestId = 0;
 let active = true;
 
-const quickStarts = computed(() => Array.from(runningTunnels.value.values()).filter(tunnel => tunnel.external));
-const external = computed(() => {
+// An account can expire or its cloud list can change while Frpc keeps running.
+// Keep a local stop action without showing the previous account's name or address.
+const unlisted = computed(() => {
   const ids = new Set(rows.value.map(row => row.id));
-  return quickStarts.value
+  return Array.from(runningTunnels.value.values())
     .filter(tunnel => !ids.has(tunnel.id))
     .sort((a, b) => a.startedAt - b.startedAt);
 });
+const external = computed(() => unlisted.value.filter(tunnel => tunnel.external));
+const localOnly = computed(() => unlisted.value.filter(tunnel => !tunnel.external));
+
+function transientStatus(id: string) {
+  if (stoppingTunnels.has(id)) return '停止中…';
+  if (isPending(id)) return '启动中…';
+  if (isUnconfirmed(id)) return '连接待确认';
+}
 
 // Tick so 「已运行」 stays current; only while the list is visible.
 const now = ref(Date.now());
 let clockTimer: ReturnType<typeof setInterval> | undefined;
-watch(() => quickStarts.value.length, (count) => {
+watch(() => runningTunnels.value.size, (count) => {
   if (clockTimer) clearInterval(clockTimer);
+  now.value = Date.now();
   clockTimer = count ? setInterval(() => { now.value = Date.now(); }, 1000) : undefined;
 }, { immediate: true });
 onUnmounted(() => { if (clockTimer) clearInterval(clockTimer); });
@@ -85,7 +96,7 @@ async function stopAllExternal() {
     for (const tunnel of external.value) {
       if (!active || version !== getSessionVersion()) break;
       const current = external.value.find(item => item.id === tunnel.id);
-      if (current && current.instanceId === tunnel.instanceId && !pendingTunnels.has(tunnel.id)) await stop(tunnel.id);
+      if (current && current.instanceId === tunnel.instanceId && canStop(tunnel.id)) await stop(tunnel.id);
     }
   } finally {
     stoppingExternal.value = false;
@@ -113,6 +124,20 @@ async function fetchList(force = false) {
     if (id === requestId) loading.value = false;
   }
 }
+function refreshList(manual = false) {
+  void refreshRunningTunnels().catch(error => {
+    if (manual && active) message.error(`读取本机隧道失败：${errorMessage(error)}`);
+  });
+  void fetchList(manual);
+}
+
+// A previously local tunnel may still be marked online in the last cloud snapshot.
+watch(runningTunnels, (current, previous) => {
+  if (rows.value.some(({ id, proxy }) => proxy.online && previous.has(id) && !current.has(id))) {
+    void fetchList(true);
+  }
+});
+
 watch([() => session.signedIn, () => session.userInfo?.id], ([signedIn, owner], [wasSignedIn, oldOwner]) => {
   if (!signedIn || (oldOwner != null && owner !== oldOwner)) {
     requestId++;
@@ -130,7 +155,7 @@ onBeforeRouteLeave(() => {
   if (batch.value) batch.value.cancelled = true;
 });
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => { refreshTimer = setInterval(() => void fetchList(), 45000); });
+onMounted(() => { refreshTimer = setInterval(() => refreshList(), 45000); });
 onUnmounted(() => {
   active = false;
   if (refreshTimer) clearInterval(refreshTimer);
@@ -155,7 +180,7 @@ async function stopLocal(id: string) {
   if (current) current.online = false;
 }
 async function stop(id: string) {
-  if (pendingTunnels.has(id)) return;
+  if (!canStop(id)) return;
   const external = runningTunnels.value.get(id)?.external;
   try {
     await stopLocal(id);
@@ -171,14 +196,15 @@ async function startLocal(row: Row, account: Struct.UserInfo) {
   const result = await startManagedTunnel({
     id: row.id, token: account.token, remote: row.remote, name: row.proxy.proxyName, external: false,
   });
-  if (result !== 'already-running' && version === getSessionVersion() && session.userInfo?.id === account.id) {
+  if ((result === 'ready' || result === 'running') && version === getSessionVersion() && session.userInfo?.id === account.id) {
     rememberTunnel(account.id, row.id);
   }
   return result;
 }
 async function toggle(row: Row) {
-  if (batch.value || pendingTunnels.has(row.id)) return;
+  if (batch.value) return;
   if (runningTunnels.value.has(row.id)) return stop(row.id);
+  if (isPending(row.id)) return;
   const account = session.userInfo;
   if (!account?.token || disabledReason(row)) return;
   try {
@@ -198,11 +224,10 @@ async function toggle(row: Row) {
 }
 
 function statusLabel(row: Row) {
-  if (pendingTunnels.has(row.id)) return '处理中…';
-  return states[tunnelState(row.proxy)];
+  return transientStatus(row.id) ?? states[tunnelState(row.proxy)];
 }
 function eligible(row: Row, action: 'start' | 'stop') {
-  if (pendingTunnels.has(row.id) || modifying.value.has(row.proxy.id)) return false;
+  if (isPending(row.id) || modifying.value.has(row.proxy.id)) return false;
   if (action === 'stop') return runningTunnels.value.has(row.id);
   return !runningTunnels.value.has(row.id) && !disabledReason(row);
 }
@@ -233,7 +258,7 @@ async function runBatch(action: 'start' | 'stop') {
         if (action === 'start') {
           if (!session.userInfo?.token) continue;
           const result = await startLocal(row, session.userInfo);
-          if (result === 'already-running') continue;
+          if (result === 'already-running' || result === 'cancelled') continue;
           if (result === 'running') {
             unconfirmed++;
             continue;
@@ -315,7 +340,7 @@ function editProxy(proxy: Struct.UserProxy) {
 
 function selectAction(key: string, row: Row) {
   const proxy = { ...row.proxy, online: row.proxy.online || runningTunnels.value.has(row.id), connectAddress: row.remote };
-  if (key === 'refreshState') { void fetchList(); return; }
+  if (key === 'refreshState') { refreshList(true); return; }
   if (key === 'stateChange') { void mutate(proxy.id, () => frpApiChangeProxy({ proxy_id: proxy.id, proxy_do: !proxy.status })); return; }
   if (key === 'editConf' && !proxy.online) { editProxy(proxy); return; }
   if (key === 'getInfo') {
@@ -359,8 +384,8 @@ function selectAction(key: string, row: Row) {
     <div class="tunnel-heading">
       <n-h2 style="margin: 0;">隧道管理</n-h2>
       <n-text v-if="session.userInfo" depth="3">已用 {{ session.userInfo.used }} / {{ session.userInfo.proxies }}</n-text>
-      <div v-if="session.signedIn" class="heading-actions">
-        <n-button-group v-if="wide">
+      <div class="heading-actions">
+        <n-button-group v-if="session.signedIn && wide">
           <n-button :type="!table ? 'primary' : 'default'" :secondary="!table" aria-label="卡片视图"
             :aria-pressed="!table" title="卡片视图" @click="preferTable = false">
             <template #icon><n-icon><GridOutline /></n-icon></template>
@@ -370,11 +395,28 @@ function selectAction(key: string, row: Row) {
             <template #icon><n-icon><ListOutline /></n-icon></template>
           </n-button>
         </n-button-group>
-        <n-button :loading="loading" aria-label="刷新隧道列表" title="刷新隧道列表" @click="fetchList()">
+        <n-button :loading="loading" aria-label="刷新隧道列表" title="刷新隧道列表" @click="refreshList(true)">
           <template #icon><n-icon><RefreshOutline /></n-icon></template>
         </n-button>
       </div>
     </div>
+
+    <section v-if="localOnly.length" class="external-card" aria-label="本机运行的其他隧道">
+      <n-text strong>本机运行的其他隧道</n-text>
+      <div v-for="tunnel in localOnly" :key="tunnel.instanceId" class="external-row">
+        <div class="external-title">
+          <n-tag size="small" :type="transientStatus(tunnel.id) ? 'warning' : 'success'" :bordered="false">
+            {{ transientStatus(tunnel.id) ?? '运行中' }}
+          </n-tag>
+          <n-text strong>隧道 #{{ tunnel.id }}</n-text>
+        </div>
+        <n-button size="small" type="error" secondary :loading="stoppingTunnels.has(tunnel.id)"
+          :disabled="!canStop(tunnel.id)" @click="stop(tunnel.id)">
+          <template #icon><n-icon :component="StopCircleOutline" /></template>
+          停止
+        </n-button>
+      </div>
+    </section>
 
     <section v-if="external.length" class="external-card" aria-label="外部快速启动隧道">
       <div v-if="external.length > 1" class="external-heading">
@@ -383,10 +425,10 @@ function selectAction(key: string, row: Row) {
           全部停止
         </n-button>
       </div>
-      <div v-for="tunnel in external" :key="tunnel.id" class="external-row">
+      <div v-for="tunnel in external" :key="tunnel.instanceId" class="external-row">
         <div class="external-main">
           <div class="external-title">
-            <n-tag type="success" size="small" :bordered="false">运行中</n-tag>
+            <n-tag :type="transientStatus(tunnel.id) ? 'warning' : 'success'" size="small" :bordered="false">{{ transientStatus(tunnel.id) ?? '运行中' }}</n-tag>
             <n-text strong>#{{ tunnel.id }}</n-text>
             <n-text v-if="tunnel.name" strong>{{ tunnel.name }}</n-text>
           </div>
@@ -400,8 +442,8 @@ function selectAction(key: string, row: Row) {
             </span>
           </div>
         </div>
-        <n-button size="small" type="error" secondary :loading="pendingTunnels.has(tunnel.id)"
-          :disabled="stoppingExternal" @click="stop(tunnel.id)">
+        <n-button size="small" type="error" secondary :loading="stoppingTunnels.has(tunnel.id)"
+          :disabled="stoppingExternal || !canStop(tunnel.id)" @click="stop(tunnel.id)">
           <template #icon><n-icon :component="StopCircleOutline" /></template>
           停止
         </n-button>
@@ -500,7 +542,7 @@ function selectAction(key: string, row: Row) {
               <template v-else>—</template>
             </td>
             <td>
-              <span class="state-label" :data-state="tunnelState(row.proxy)">
+              <span class="state-label" :data-state="transientStatus(row.id) ? 'pending' : tunnelState(row.proxy)">
                 <n-icon :component="Ellipse" :size="7" aria-hidden="true" />{{ statusLabel(row) }}
               </span>
               <div v-if="quickUptime(row.id)" class="quick-uptime">{{ quickUptime(row.id) }}</div>
@@ -541,7 +583,7 @@ function selectAction(key: string, row: Row) {
           <template #footer>
             <div v-if="quickUptime(row.id)" class="quick-uptime">{{ quickUptime(row.id) }}</div>
             <n-space justify="space-between" align="center" :size="8">
-              <span class="state-label" :data-state="tunnelState(row.proxy)">
+              <span class="state-label" :data-state="transientStatus(row.id) ? 'pending' : tunnelState(row.proxy)">
                 <n-icon :component="Ellipse" :size="7" aria-hidden="true" />{{ statusLabel(row) }}
               </span>
               <RowActions :row="row" :busy="!!batch || modifying.has(row.proxy.id)" :disabled-reason="disabledReason(row)"
@@ -599,7 +641,7 @@ function selectAction(key: string, row: Row) {
 .state-label .n-icon { color: v-bind('theme.textColorDisabled'); }
 .state-label[data-state="local"] .n-icon { color: v-bind('theme.successColor'); }
 .state-label[data-state="remote"] .n-icon { color: v-bind('theme.infoColor'); }
-.state-label[data-state="disabled"] .n-icon { color: v-bind('theme.warningColor'); }
+.state-label[data-state="pending"] .n-icon, .state-label[data-state="disabled"] .n-icon { color: v-bind('theme.warningColor'); }
 @container (min-width: 601px) {
   .tunnel-filters { grid-template-columns: 1fr 1fr minmax(160px, 1fr) auto; }
   .batch-bar .n-checkbox { width: auto; }

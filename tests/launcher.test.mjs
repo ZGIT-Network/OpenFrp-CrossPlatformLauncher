@@ -11,16 +11,22 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart, failStart, quickLinks = [], quickEnabled = true, tray = true, update = null }) {
+function setup({
+  boot, signedIn, enabled, owner, offline, invalidLink, holdStart, failStart, noReady, exitImmediately,
+  savedOwner, localPort, expireProfile, failLocal, quickLinks = [], quickEnabled = true, tray = true, update = null,
+}) {
   const calls = window.calls = [];
   const logins = window.logins = {};
   const started = window.started = [];
-  const instances = new Map();
+  const instances = window.instances = new Map();
   let requests = 0;
   if (signedIn) {
     localStorage.setItem('authorization', 'fixture');
     localStorage.setItem('tunnelStatesOwner', String(owner));
     localStorage.setItem('tunnelStates', '{"7":"running","8":"running","9":"running"}');
+  } else if (savedOwner) {
+    localStorage.setItem('tunnelStatesOwner', String(savedOwner));
+    localStorage.setItem('tunnelStates', '{"7":"running"}');
   }
   if (!enabled) localStorage.setItem('autoRestoreTunnels', 'false');
 
@@ -49,7 +55,12 @@ function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart
       case 'get_frpc_cli_version': return 'fixture';
       case 'take_startup_links': return quickLinks;
       case 'get_quick_start_enabled': return quickEnabled;
-      case 'list_frpc_instances': return started.map(id => instances.get(id));
+      case 'list_frpc_instances':
+        if (failLocal) {
+          failLocal = false;
+          throw new Error('temporary local IPC error');
+        }
+        return started.map(id => instances.get(id));
       case 'stop_frpc_instance':
         if (!started.includes(args.id)) throw new Error('Not running');
         if (window.restartedId === args.id) {
@@ -68,19 +79,32 @@ function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart
           id: args.id, instanceId: args.instanceId, name: args.name, remote: args.remote, external: args.external,
           startedAt: Math.floor(Date.now() / 1000) - 95,
         });
+        if (noReady) return;
+        if (exitImmediately) {
+          started.splice(started.indexOf(args.id), 1);
+          instances.delete(args.id);
+          return window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+            event: 'tunnels-stopped', payload: [{
+              tunnelId: args.id, instanceId: args.instanceId, external: args.external, requested: false,
+            }],
+          });
+        }
         await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
           event: 'frpc-instance-log', payload: { ...args, message: 'start proxy success' },
         });
         return;
       case 'proxy_api': {
-        if (window.expireSession) return { headers: {}, status: 401, data: { flag: false, msg: '登录失效' } };
+        if (window.expireSession || (expireProfile && args.url === 'getUserInfo')) {
+          expireProfile = false;
+          return { headers: {}, status: 401, data: { flag: false, msg: '登录失效' } };
+        }
         if (args.url === offline) {
           offline = null;
           throw new Error('offline');
         }
-        const list = [7, 8, 9, 10].map(id => ({
-          id, status: id !== 8, online: id === 9, proxyName: 'test' + id,
-          proxyType: id === 10 ? 'udp' : 'tcp', localIp: '127.0.0.1', localPort: 3000 + id, remotePort: 80,
+        const list = window.emptyList ? [] : [7, 8, 9, 10].map(id => ({
+          id, status: id !== 8, online: id === 9 && !window.serverOffline, proxyName: 'test' + id,
+          proxyType: id === 10 ? 'udp' : 'tcp', localIp: '127.0.0.1', localPort: localPort ?? 3000 + id, remotePort: 80,
           connectAddress: 'test' + id + '.example', nid: 500 + id, friendlyNode: id === 10 ? '杭州移动' : '上海电信',
         }));
         const user = { id: 42, token: 'fixture', username: 'Test', traffic: 20, used: 1, proxies: 4 };
@@ -95,7 +119,7 @@ function setup({ boot, signedIn, enabled, owner, offline, invalidLink, holdStart
 async function launcher(t, options) {
   const page = await browser.newPage(options.android ? {
     userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/119 Mobile',
-    viewport: { width: 390, height: 844 },
+    viewport: { width: 390, height: 844 }, hasTouch: true,
   } : {});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -282,6 +306,12 @@ test('an expired session cancels outstanding batch items and clears selections',
   await page.waitForFunction(() => calls.filter(([cmd]) => cmd === 'check_frpc_status').length >= 2);
   assert.deepEqual(await page.evaluate(() => started), ['7']);
   assert.equal(await page.locator('.batch-bar').count(), 0);
+  const other = page.getByRole('region', { name: '本机运行的其他隧道' });
+  await other.getByText('隧道 #7').waitFor();
+  assert.doesNotMatch(await other.innerText(), /test7|example/);
+  await other.getByRole('button', { name: '停止' }).click();
+  await other.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => started), []);
 });
 
 test('single switches and row menus work in both tunnel views', async t => {
@@ -295,6 +325,7 @@ test('single switches and row menus work in both tunnel views', async t => {
   await page.locator('.tunnel-heading h2').click();
   await page.locator('[aria-label="启动或停止隧道 test7"]').click();
   await page.getByText('隧道 #7 已停止').waitFor();
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.tunnelStates)), { 8: 'running', 9: 'running' });
   assert.deepEqual(await page.evaluate(() => started), []);
 });
 
@@ -466,3 +497,150 @@ for (const android of [false, true]) {
       cmd === 'download_and_install_update')[1]), { version: update.latest });
   });
 }
+
+test('a failed restore keeps the saved tunnel for the next boot', async t => {
+  const page = await launcher(t, { exitImmediately: true });
+  await page.getByText(/恢复隧道 #7 失败/).waitFor({ timeout: 3000 });
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.tunnelStates)[7]), 'running');
+});
+
+test('pending quick links stop together without removing a saved account tunnel', async t => {
+  const page = await launcher(t, {
+    boot: false, signedIn: false, savedOwner: 42, route: 'proxylist', noReady: true,
+    quickLinks: [quickLink(7), quickLink(72)],
+  });
+  const external = page.getByRole('region', { name: '外部快速启动隧道' });
+  await external.getByText('启动中…').nth(1).waitFor();
+  await external.getByText('全部停止').click();
+  await external.waitFor({ state: 'detached', timeout: 3000 });
+  assert.deepEqual(await page.evaluate(() => started), []);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.tunnelStates)), { 7: 'running' });
+});
+
+test('the switch can cancel a pending account tunnel and start it again', async t => {
+  const page = await tunnels(t, { noReady: true });
+  const toggle = page.getByLabel('启动或停止隧道 test7');
+  await toggle.click();
+  await page.waitForFunction(() => started.length === 1);
+  await toggle.click();
+  await page.waitForFunction(() => !started.length);
+  await toggle.click();
+  await page.waitForFunction(() => started.length === 1);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.tunnelStates)[7]), undefined);
+});
+
+test('refresh recovers failed local lookup and exit clears stale remote status', async t => {
+  const page = await tunnels(t, { failLocal: true });
+  await page.evaluate(() => {
+    started.push('9');
+    instances.set('9', { id: '9', instanceId: 'old9', external: false });
+  });
+  await page.getByLabel('刷新隧道列表').click();
+  await page.getByText('本机运行中', { exact: true }).waitFor();
+  await page.evaluate(async () => {
+    window.serverOffline = true;
+    started.splice(0, 1);
+    instances.delete('9');
+    await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+      event: 'tunnels-stopped', payload: [{ tunnelId: '9', instanceId: 'old9', requested: false, external: false }],
+    });
+  });
+  await page.locator('.tunnel-grid .n-card').filter({ hasText: 'test9' }).getByText('已停止', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.tunnelStates)[9]), 'running');
+});
+
+for (const [scenario, options, shouldPrompt] of [
+  ['original account', { savedOwner: 42 }, true],
+  ['different account', { savedOwner: 5 }, false],
+  ['expired cached session', { signedIn: true, expireProfile: true }, true],
+  ['restore turned off before login', { savedOwner: 42, disable: true }, false],
+]) {
+  test('Android boot restore after login with ' + scenario, async t => {
+    const page = await launcher(t, { android: true, signedIn: false, ...options });
+    if (options.disable) {
+      await page.getByLabel('重启后首次打开时恢复隧道').click();
+      await page.waitForFunction(() => calls.some(([cmd, args]) => cmd === 'toggle_auto_start' && !args.enable));
+    }
+    await page.getByText('开始远程登录', { exact: true }).click();
+    await page.waitForFunction(() => !!logins.req1);
+    await page.evaluate(() => logins.req1('fixture'));
+    await page.waitForFunction(() => !!localStorage.authorization);
+    const restore = page.getByText('恢复隧道', { exact: true });
+    if (shouldPrompt) {
+      await restore.waitFor();
+      assert.deepEqual(await page.evaluate(() => started), []);
+      await restore.click();
+      await page.waitForFunction(() => started.length === 1);
+      assert.deepEqual(await page.evaluate(() => started), ['7']);
+    } else {
+      await page.getByText('开始远程登录', { exact: true }).waitFor({ state: 'hidden' });
+      assert.equal(await restore.count(), 0);
+      assert.deepEqual(await page.evaluate(() => started), []);
+    }
+  });
+}
+
+for (const [localPort, port] of [[3007, 25565], [25565, 49157], [3007, 19132]]) {
+  test('Android saves the local port on the first tap when changing to ' + port, async t => {
+    const page = await tunnels(t, { android: true, localPort });
+    await page.getByLabel('隧道操作 test7').click();
+    await page.getByText('编辑', { exact: true }).click();
+    const local = page.locator('.proxy-editor').getByPlaceholder('本地端口');
+    await local.tap();
+    await local.fill(String(port));
+    await page.locator('.n-dialog').getByText('保存', { exact: true }).tap();
+    await page.waitForFunction(() => calls.some(([cmd, a]) => cmd === 'proxy_api' && a.url === 'editProxy'));
+    const body = await page.evaluate(() => calls.find(([cmd, a]) => cmd === 'proxy_api' && a.url === 'editProxy')[1].body);
+    assert.equal(body.local_addr, '127.0.0.1');
+    assert.equal(body.local_port, port);
+    assert.equal(body.type, 'tcp');
+  });
+}
+
+test('Android rejects fractional ports without rounding or saving them', async t => {
+  const page = await tunnels(t, { android: true, localPort: 25565 });
+  await page.getByLabel('隧道操作 test7').click();
+  await page.getByText('编辑', { exact: true }).click();
+  const editor = page.locator('.proxy-editor');
+  await editor.getByPlaceholder('本地端口').fill('25565.5');
+  await page.locator('.n-dialog').getByText('保存', { exact: true }).tap();
+  await editor.getByText('请输入 1–65535 之间的本地端口').waitFor();
+  assert.equal(await page.evaluate(() => calls.some(([cmd, a]) => cmd === 'proxy_api' && a.url === 'editProxy')), false);
+});
+
+test('after timeout only the active instance can confirm its connection', async t => {
+  const page = await tunnels(t, { noReady: true });
+  await page.clock.install();
+  await page.getByLabel('启动或停止隧道 test7').click();
+  await page.getByText('启动中…', { exact: true }).waitFor();
+  await page.waitForFunction(() => started.length === 1);
+  await page.clock.fastForward(25001);
+  const pending = page.getByText('连接待确认', { exact: true });
+  await pending.waitFor();
+  const sendReady = stale => page.evaluate(stale => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+    event: 'frpc-instance-log', payload: {
+      tunnelId: '7', instanceId: stale ? 'old' : instances.get('7').instanceId, message: 'start proxy success',
+    },
+  }), stale);
+  await sendReady(true);
+  assert.equal(await pending.count(), 1);
+  await sendReady(false);
+  await page.getByText('本机运行中', { exact: true }).waitFor();
+});
+
+test('an empty cloud list keeps local controls separate from external quick starts', async t => {
+  const page = await tunnels(t, { quickLinks: [quickLink(71), quickLink(72)] });
+  await page.getByLabel('启动或停止隧道 test7').click();
+  await page.getByText('本机运行中', { exact: true }).waitFor();
+  await page.evaluate(() => { window.emptyList = true; });
+  await page.getByLabel('刷新隧道列表').click();
+  const local = page.getByRole('region', { name: '本机运行的其他隧道' });
+  const external = page.getByRole('region', { name: '外部快速启动隧道' });
+  await local.getByText('隧道 #7').waitFor();
+  await external.getByText('全部停止').click();
+  await external.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => started), ['7']);
+  await local.getByRole('button', { name: '停止' }).click();
+  await local.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => started), []);
+});

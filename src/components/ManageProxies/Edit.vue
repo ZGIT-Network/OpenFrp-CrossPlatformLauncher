@@ -276,6 +276,7 @@ function selectPort() {
       <n-form ref="form" :model="data" :rules="rules" :disabled="watchDog">
         <n-alert v-if="data.local_port === 25565 || data.local_port === 19132" :show-icon="false"
           title="对广大 Minecraft 玩家的温馨提示" type="warning" style="margin-bottom: 12px;">
+          <div v-if="data.local_port === 25565">Java 版单人世界对局域网开放后，请以聊天栏本次显示的端口为准。</div>
           公开服务器时，请启用正版验证、登录插件或白名单，保护服务器与玩家账户。
         </n-alert>
         <NodeCard v-if="nodeConfig" :node="nodeConfig" compact style="margin-bottom: 14px;" />
@@ -302,7 +303,8 @@ function selectPort() {
             </n-input>
           </n-form-item>
           <n-form-item path="local_port" label="本地端口">
-            <n-input-number v-model:value="data.local_port" :min="1" :max="65535" :precision="0" :show-button="false" placeholder="本地端口">
+            <!-- 输入时更新端口，避免失焦时 Minecraft 提示改变弹窗高度，导致保存按钮移位。 -->
+            <n-input-number v-model:value="data.local_port" :min="1" :max="65535" :input-props="{ inputmode: 'numeric' }" :show-button="false" placeholder="本地端口">
               <template v-if="!isAndroid" #suffix><n-button size="tiny" @click="openPortDialog">选择本地端口</n-button></template>
             </n-input-number>
           </n-form-item>

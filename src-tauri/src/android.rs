@@ -40,10 +40,19 @@ pub fn frpc_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
 
 pub fn start_service<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let handle = app.clone();
-    let stopped = Channel::<Value>::new(move |_| {
+    #[derive(Deserialize)]
+    struct ServiceStopped {
+        requested: bool,
+    }
+    let stopped = Channel::<ServiceStopped>::new(move |event| {
+        let reason = if event.deserialize::<ServiceStopped>()?.requested {
+            crate::StopReason::User
+        } else {
+            crate::StopReason::ServiceLost
+        };
         let handle = handle.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            if let Err(error) = crate::terminate_managed_tunnels(&handle, true) {
+            if let Err(error) = crate::terminate_managed_tunnels(&handle, reason) {
                 eprintln!("停止安卓隧道失败: {error}");
             }
         });

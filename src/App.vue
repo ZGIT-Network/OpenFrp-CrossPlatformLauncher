@@ -8,8 +8,8 @@ import { useRoute } from 'vue-router';
 import Header from './layouts/Header/index.vue';
 import Sidebar from './layouts/Sidebar/index.vue';
 import { globalLogService } from '@/services/logService';
-import { recordStoppedTunnels, refreshRunningTunnels } from '@/services/tunnelRuntime';
-import type { TunnelInstance } from '@/services/tunnelRuntime';
+import { confirmLateStart, recordStoppedTunnels, refreshRunningTunnels } from '@/services/tunnelRuntime';
+import type { StoppedTunnel } from '@/services/tunnelRuntime';
 import { useSessionStore } from '@/stores/session';
 
 const session = useSessionStore();
@@ -121,8 +121,8 @@ onMounted(() => {
     compactWindow.removeEventListener('change', updateNavigation);
     window.removeEventListener('pagehide', flushLogs);
   });
-  start(globalLogService.attach());
-  start(listen<TunnelInstance[]>('tunnels-stopped', ({ payload }) => {
+  start(globalLogService.attach(confirmLateStart));
+  start(listen<StoppedTunnel[]>('tunnels-stopped', ({ payload }) => {
     recordStoppedTunnels(payload);
     void refreshRunningTunnels().catch(console.error);
   }));

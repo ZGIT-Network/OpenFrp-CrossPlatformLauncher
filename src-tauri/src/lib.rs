@@ -549,6 +549,25 @@ struct TunnelInstance {
 
 #[cfg(any(desktop, target_os = "android"))]
 #[derive(Clone, Serialize)]
+struct StoppedTunnel {
+    #[serde(flatten)]
+    instance: TunnelInstance,
+    external: bool,
+    requested: bool,
+}
+
+#[cfg(any(desktop, target_os = "android"))]
+#[derive(Clone, Copy, PartialEq)]
+enum StopReason {
+    User,
+    #[cfg(target_os = "android")]
+    ServiceLost,
+    #[cfg(desktop)]
+    Exit,
+}
+
+#[cfg(any(desktop, target_os = "android"))]
+#[derive(Clone, Serialize)]
 struct InstanceLog<'a> {
     #[serde(flatten)]
     instance: &'a TunnelInstance,
@@ -736,18 +755,27 @@ fn supervise_frpc<R: Runtime>(
                 return;
             };
             if matches!(info.child.try_wait(), Ok(Some(_))) {
+                let external = info.external;
                 map.remove(&instance.tunnel_id);
                 #[cfg(target_os = "android")]
                 android::stop_idle_service(&app, map.is_empty());
-                true
+                Some(external)
             } else {
-                false
+                None
             }
         };
-        if exited {
+        if let Some(external) = exited {
             #[cfg(desktop)]
             rebuild_tray_menu(&app);
-            let _ = app.emit_to("main", "tunnels-stopped", [instance]);
+            let _ = app.emit_to(
+                "main",
+                "tunnels-stopped",
+                [StoppedTunnel {
+                    instance,
+                    external,
+                    requested: false,
+                }],
+            );
             return;
         }
         thread::sleep(std::time::Duration::from_millis(100));
@@ -1095,7 +1123,15 @@ fn stop_managed_tunnel<R: Runtime>(
             tunnel_id: id.to_string(),
             instance_id: info.instance_id,
         };
-        let _ = app.emit_to("main", "tunnels-stopped", [instance]);
+        let _ = app.emit_to(
+            "main",
+            "tunnels-stopped",
+            [StoppedTunnel {
+                instance,
+                external: info.external,
+                requested: true,
+            }],
+        );
     }
     Ok(())
 }
@@ -1265,7 +1301,7 @@ fn list_frpc_instances(processes: State<'_, FrpcProcesses>) -> Result<Vec<Runnin
 #[cfg(any(desktop, target_os = "android"))]
 fn terminate_managed_tunnels<R: Runtime>(
     app: &tauri::AppHandle<R>,
-    notify: bool,
+    reason: StopReason,
 ) -> Result<(), String> {
     let mut stopped = Vec::new();
     let mut errors = Vec::new();
@@ -1274,9 +1310,13 @@ fn terminate_managed_tunnels<R: Runtime>(
         let mut map = processes.0.lock().map_err(|e| e.to_string())?;
         map.retain(|id, info| match terminate_child(&mut info.child) {
             Ok(()) => {
-                stopped.push(TunnelInstance {
-                    tunnel_id: id.clone(),
-                    instance_id: info.instance_id.clone(),
+                stopped.push(StoppedTunnel {
+                    instance: TunnelInstance {
+                        tunnel_id: id.clone(),
+                        instance_id: info.instance_id.clone(),
+                    },
+                    external: info.external,
+                    requested: reason == StopReason::User,
                 });
                 false
             }
@@ -1290,7 +1330,12 @@ fn terminate_managed_tunnels<R: Runtime>(
     }
     #[cfg(desktop)]
     rebuild_tray_menu(app);
-    if notify && !stopped.is_empty() {
+    #[cfg(desktop)]
+    if reason == StopReason::Exit {
+        // Closing the launcher preserves the user's startup selection.
+        stopped.clear();
+    }
+    if !stopped.is_empty() {
         let _ = app.emit_to("main", "tunnels-stopped", stopped);
     }
     if errors.is_empty() {
@@ -1303,7 +1348,7 @@ fn terminate_managed_tunnels<R: Runtime>(
 #[cfg(any(desktop, target_os = "android"))]
 #[command]
 async fn kill_all_processes<R: Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
-    terminate_managed_tunnels(&app, true)
+    terminate_managed_tunnels(&app, StopReason::User)
 }
 
 #[cfg(desktop)]
@@ -1316,7 +1361,7 @@ fn check_is_autostart() -> bool {
 #[cfg(desktop)]
 #[command]
 async fn exit_app(app_handle: tauri::AppHandle) -> Result<(), String> {
-    terminate_managed_tunnels(&app_handle, false)?;
+    terminate_managed_tunnels(&app_handle, StopReason::Exit)?;
     app_handle.exit(0);
     Ok(())
 }
@@ -1501,7 +1546,7 @@ fn create_tray_menu(app: &tauri::App) -> Result<TrayIcon, Box<dyn std::error::Er
                 "quit_with_frpc" => {
                     let app = app.clone();
                     tauri::async_runtime::spawn_blocking(move || {
-                        match terminate_managed_tunnels(&app, false) {
+                        match terminate_managed_tunnels(&app, StopReason::Exit) {
                             Ok(()) => app.exit(0),
                             Err(error) => {
                                 let _ = app.emit_to("main", "tray-error", error);
@@ -2075,6 +2120,24 @@ fn register_app_for_notifications(app: &tauri::App) -> Result<(), Box<dyn std::e
 #[cfg(all(desktop, test))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopped_tunnel_keeps_the_instance_fields_and_stop_reason() {
+        let event = StoppedTunnel {
+            instance: TunnelInstance {
+                tunnel_id: "7".into(),
+                instance_id: "first".into(),
+            },
+            external: true,
+            requested: false,
+        };
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            serde_json::json!({
+                "tunnelId": "7", "instanceId": "first", "external": true, "requested": false
+            })
+        );
+    }
 
     #[tokio::test]
     async fn a_missing_download_must_not_pass_the_version_check() {

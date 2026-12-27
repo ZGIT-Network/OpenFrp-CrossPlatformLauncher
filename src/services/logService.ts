@@ -1,6 +1,12 @@
 import { shallowRef } from 'vue';
 import { listen } from '@tauri-apps/api/event';
 
+interface TunnelLog {
+  tunnelId: string;
+  instanceId: string;
+  message: string;
+}
+
 export interface LogEntry {
   level?: 'error' | 'warning' | 'success' | 'debug' | 'info';
   text: string;
@@ -74,11 +80,13 @@ class LogService {
     this.append({ text: `[${new Date().toLocaleTimeString()}] [隧道 ${tunnel}] ${text}`, tunnel, level });
   }
 
-  async attach() {
+  async attach(onTunnelLog: (event: TunnelLog) => void) {
     const listeners = await Promise.allSettled([
       listen<{ message: string }>('log', ({ payload }) => this.appendSystemLog(payload.message)),
-      listen<{ tunnelId: string; message: string }>('frpc-instance-log', ({ payload }) =>
-        this.appendTunnelLog(payload.tunnelId, payload.message)),
+      listen<TunnelLog>('frpc-instance-log', ({ payload }) => {
+        onTunnelLog(payload);
+        this.appendTunnelLog(payload.tunnelId, payload.message);
+      }),
     ]);
     const close = () => {
       listeners.forEach(result => { if (result.status === 'fulfilled') result.value(); });

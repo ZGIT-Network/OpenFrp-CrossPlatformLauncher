@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { ref, computed, inject, h, onMounted, onUnmounted } from 'vue';
+import { ref, computed, inject, h, onMounted, onUnmounted, watch } from 'vue';
 import type { Ref } from 'vue';
 import { NButton, useDialog, useMessage, useNotification } from 'naive-ui';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -11,13 +11,13 @@ import { Remove, Expand, Contract, Close, Refresh, Moon, Sunny, MenuOutline } fr
 import copy from 'copy-to-clipboard';
 import frpApiGetUserProxies from '@/requests/frpApi/frpApiGetUserProxies';
 import { useSessionStore } from '@/stores/session';
-import { canRestore, retryStartupRead } from '@/services/startupRestore';
+import { canRestore, retryStartupRead, startupRestoreCancelled } from '@/services/startupRestore';
 import { errorMessage, getSessionVersion } from '@/utils/apiClient';
 import { useAppUpdates } from '@/services/appUpdates';
 import type { UpdateInfo } from '@/services/appUpdates';
 import { globalLogService } from '@/services/logService';
 import { notifySystem, useTunnelStartedNotice } from '@/services/tunnelNotifications';
-import { getSavedTunnelIds, pendingTunnels, startManagedTunnel } from '@/services/tunnelRuntime';
+import { getSavedTunnelIds, isPending, startManagedTunnel } from '@/services/tunnelRuntime';
 import { proxyRemoteAddress } from '@/utils/proxies';
 import { isAndroid } from '@/utils/platform';
 
@@ -56,12 +56,42 @@ function copyAddress(address: string) {
   else message.success('链接地址已复制到剪贴板');
 }
 
+const pendingAndroidRestore = ref(false);
+watch([pendingAndroidRestore, () => session.userInfo?.id], ([pending, owner]) => {
+  if (!pending || !owner) return;
+  pendingAndroidRestore.value = false;
+  // A later login must never silently start another account's tunnels.
+  if (startupRestoreCancelled() || localStorage.getItem('tunnelStatesOwner') !== String(owner)
+    || !getSavedTunnelIds(owner).length) return;
+  const version = getSessionVersion();
+  dialog.info({
+    title: '恢复上次运行的隧道',
+    content: '设备已重启，是否恢复当前账户上次在本机运行的隧道？',
+    positiveText: '恢复隧道',
+    negativeText: '暂不恢复',
+    onPositiveClick: () => {
+      void restoreSavedTunnels(version).catch(error => message.error(`恢复隧道失败：${errorMessage(error)}`));
+    },
+  });
+});
+
 async function restoreAtStartup() {
   const version = getSessionVersion();
-  const current = () => !disposed && session.signedIn && version === getSessionVersion();
-  if (!await invoke<boolean>('take_autostart_restore') || !current()) return;
+  const signedIn = session.signedIn;
+  if (!await invoke<boolean>('take_autostart_restore') || disposed) return;
   if (!isAndroid && localStorage.getItem('autoRestoreTunnels') === 'false') return;
-  if (!await invoke<boolean>('check_frpc')) return;
+  if (isAndroid && (!signedIn || !session.signedIn || version !== getSessionVersion())) {
+    pendingAndroidRestore.value = true;
+    return;
+  }
+  await restoreSavedTunnels(version);
+  // The first profile or tunnel request can also invalidate a cached session.
+  if (isAndroid && !disposed && !session.signedIn) pendingAndroidRestore.value = true;
+}
+
+async function restoreSavedTunnels(version: number) {
+  const current = () => !disposed && session.signedIn && version === getSessionVersion();
+  if (!current() || !await invoke<boolean>('check_frpc')) return;
 
   // 开机时网络可能尚未就绪。只重试读取操作，绝不重试进程启动。
   const account = await retryStartupRead(async () => {
@@ -88,7 +118,7 @@ async function restoreAtStartup() {
   for (const proxy of selected) {
     if (!sameAccount() || !session.userInfo?.token) break;
     const id = String(proxy.id);
-    if (pendingTunnels.has(id) || !canRestore(proxy, getSavedTunnelIds(account.id))) continue;
+    if (isPending(id) || !canRestore(proxy, getSavedTunnelIds(account.id))) continue;
     try {
       await startManagedTunnel({
         id, token: session.userInfo.token, name: proxy.proxyName,
@@ -131,12 +161,13 @@ async function handleDeepLink(value: string) {
       void notifySystem('快速启动链接格式错误', '请检查链接格式是否正确');
       return;
     }
-    if (pendingTunnels.has(id)) return;
+    if (isPending(id)) return;
     quickStartLabel = `隧道 #${id} ${name}`;
     if (!await invoke<boolean>('get_quick_start_enabled')) return;
-    if (pendingTunnels.has(id)) return;
+    if (isPending(id)) return;
     message.info(`正在快速启动${name}隧道`);
     const result = await startManagedTunnel({ id, token, name, remote, external: true });
+    if (result === 'cancelled') return;
     if (result === 'already-running') {
       message.info(`隧道 #${id} 已在运行`);
     } else if (result === 'running') {
